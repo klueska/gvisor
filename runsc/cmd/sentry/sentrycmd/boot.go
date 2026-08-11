@@ -242,6 +242,7 @@ type Boot struct {
 	procDriverNvidiaParams             string
 	nvidiaFabricIMEXManagementDevMinor int64
 	nvidiaMNCCManagementDevMinor       int64
+	nvidiaMIGCapabilities              string
 
 	// uid and gid are the user and group IDs to switch to after setting up the
 	// user namespace.
@@ -335,6 +336,7 @@ func (b *Boot) SetFlags(f *flag.FlagSet) {
 	f.StringVar(&b.procDriverNvidiaParams, "nvidia-host-params", "", "value of /proc/driver/nvidia/params on the host")
 	f.Int64Var(&b.nvidiaFabricIMEXManagementDevMinor, "nvidia-fabric-imex-mgmt-minor", -1, "DeviceFileMinor in /proc/driver/nvidia/capabilities/fabric-imex-mgmt on the host")
 	f.Int64Var(&b.nvidiaMNCCManagementDevMinor, "nvidia-mncc-mgmt-minor", -1, "DeviceFileMinor in /proc/driver/nvidia/capabilities/mncc-mgmt on the host")
+	f.StringVar(&b.nvidiaMIGCapabilities, "nvidia-mig-capabilities", "", "JSON-encoded MIG capability metadata from the host")
 }
 
 // willReexec returns true if this boot process will re-execute itself to
@@ -461,8 +463,19 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 
 		if b.procDriverNvidiaParams == "" {
 			driverCaps, driverCapsErr := specutils.NVProxyDriverCapsAllowed(conf)
+			wantMIGCapabilities := specutils.NvidiaMIGDevicesRequested(spec, conf)
+			migVisibleDevices := ""
+			if specutils.NvidiaMIGDevicesRequestedViaHook(spec, conf) {
+				var err error
+				migVisibleDevices, err = specutils.ParseNvidiaVisibleDevices(spec, conf)
+				if err != nil {
+					util.Fatalf("Failed to parse selected NVIDIA MIG devices: %v", err)
+				}
+			}
 			nvhs, err := nvconf.GetHostSettings(nvconf.HostSettingsOptions{
 				WantFabricIMEXManagement: driverCapsErr == nil && driverCaps&nvconf.CapFabricIMEXManagement != 0,
+				WantMIGCapabilities:      wantMIGCapabilities,
+				MIGVisibleDevices:        migVisibleDevices,
 			})
 			if err != nil {
 				log.Warningf("Failed to get nvconf.HostSettings: %v", err)
@@ -476,6 +489,14 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 				if nvhs.HaveMNCCManagement {
 					b.nvidiaMNCCManagementDevMinor = int64(nvhs.MNCCManagementDevMinor)
 					argOverride["nvidia-mncc-mgmt-minor"] = strconv.FormatUint(uint64(nvhs.MNCCManagementDevMinor), 10)
+				}
+				if len(nvhs.MIGCapabilities) != 0 {
+					encoded, err := json.Marshal(nvhs.MIGCapabilities)
+					if err != nil {
+						util.Fatalf("Failed to encode NVIDIA MIG capabilities: %v", err)
+					}
+					b.nvidiaMIGCapabilities = string(encoded)
+					argOverride["nvidia-mig-capabilities"] = b.nvidiaMIGCapabilities
 				}
 			}
 		}
@@ -705,6 +726,12 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 			util.Fatalf("Failed to parse nvidia driver version: %v", err)
 		}
 	}
+	var nvidiaMIGCapabilities []nvconf.MIGCapability
+	if b.nvidiaMIGCapabilities != "" {
+		if err := json.Unmarshal([]byte(b.nvidiaMIGCapabilities), &nvidiaMIGCapabilities); err != nil {
+			util.Fatalf("Failed to parse NVIDIA MIG capabilities: %v", err)
+		}
+	}
 
 	linux.SetAFSSyscallPanic(conf.TestOnlyAFSSyscallPanic)
 
@@ -754,6 +781,7 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 			FabricIMEXManagementDevMinor: uint32(b.nvidiaFabricIMEXManagementDevMinor),
 			HaveMNCCManagement:           b.nvidiaMNCCManagementDevMinor >= 0,
 			MNCCManagementDevMinor:       uint32(b.nvidiaMNCCManagementDevMinor),
+			MIGCapabilities:              nvidiaMIGCapabilities,
 		},
 		HostTHP:                  b.hostTHP,
 		SaveFDs:                  b.saveFDs.GetFDs(),

@@ -511,6 +511,9 @@ func ShouldExposeNvidiaDevice(path string) bool {
 	if path == "/dev/nvidiactl" || path == "/dev/nvidia-uvm" || path == "/dev/nvidia-uvm-tools" {
 		return true
 	}
+	if _, ok := specutils.NvidiaCapabilityDeviceMinor(path); ok {
+		return true
+	}
 	nvidiaDevPathReg := regexp.MustCompile(`^/dev/nvidia(\d+)$`)
 	return nvidiaDevPathReg.MatchString(path)
 }

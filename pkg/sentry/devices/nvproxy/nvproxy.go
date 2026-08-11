@@ -27,6 +27,7 @@ package nvproxy
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -56,6 +57,14 @@ type Options struct {
 
 	HostSettings *nvconf.HostSettings
 
+	// MIGCapabilityDeviceMinors contains capability device minors assigned to
+	// the sandbox. No unassigned NVIDIA capability devices are registered.
+	MIGCapabilityDeviceMinors []uint32
+
+	// MIGCapabilityContainerName identifies the container that owns the
+	// initial MIG capability devices.
+	MIGCapabilityContainerName string
+
 	// If UseDevGofer is true, open device files via gofer.
 	UseDevGofer bool
 }
@@ -80,14 +89,23 @@ func Register(vfsObj *vfs.VirtualFilesystem, opts *Options) (*DeviceInfo, error)
 	if opts.DriverCaps == 0 {
 		log.Warningf("nvproxy: NVIDIA driver capability set is empty; all GPU operations will fail")
 	}
+	for _, minor := range opts.MIGCapabilityDeviceMinors {
+		if !slices.ContainsFunc(opts.HostSettings.MIGCapabilities, func(capability nvconf.MIGCapability) bool {
+			return capability.Minor == minor
+		}) {
+			return nil, fmt.Errorf("NVIDIA capability minor %d is not an assigned MIG instance capability", minor)
+		}
+	}
 	nvp := &nvproxy{
-		abi:                    abiEntry.cons(),
-		version:                opts.DriverVersion,
-		capsEnabled:            opts.DriverCaps,
-		useDevGofer:            opts.UseDevGofer,
-		procDriverNvidiaParams: opts.HostSettings.ProcDriverNvidiaParams,
-		frontendFDs:            make(map[*frontendFD]struct{}),
-		clients:                make(map[nvgpu.Handle]*rootClient),
+		abi:                             abiEntry.cons(),
+		version:                         opts.DriverVersion,
+		capsEnabled:                     opts.DriverCaps,
+		useDevGofer:                     opts.UseDevGofer,
+		procDriverNvidiaParams:          opts.HostSettings.ProcDriverNvidiaParams,
+		procDriverNvidiaMIGCapabilities: make(map[string]string),
+		migCapabilityAssignments:        make(map[string]map[string]struct{}),
+		frontendFDs:                     make(map[*frontendFD]struct{}),
+		clients:                         make(map[nvgpu.Handle]*rootClient),
 	}
 	// Force ModifyDeviceFiles in /proc/driver/nvidia/params to 0. This is
 	// consistent with libnvidia-container's src/nvc_mount.c:mount_procfs().
@@ -137,36 +155,52 @@ func Register(vfsObj *vfs.VirtualFilesystem, opts *Options) (*DeviceInfo, error)
 		nvp.devInfo.HaveUVMTools = true
 	}
 
+	capsDeviceMinors := slices.Clone(opts.MIGCapabilityDeviceMinors)
 	if opts.DriverCaps&nvconf.CapFabricIMEXManagement != 0 {
 		if !opts.HostSettings.HaveFabricIMEXManagement {
 			return nil, fmt.Errorf("driver capability %s is enabled, but fabric-imex-mgmt device minor number is unavailable", nvconf.CapFabricIMEXManagement)
 		}
+		capsDeviceMinors = append(capsDeviceMinors, opts.HostSettings.FabricIMEXManagementDevMinor)
+		nvp.devInfo.HaveFabricIMEXManagement = true
+		nvp.devInfo.FabricIMEXManagementDevMinor = opts.HostSettings.FabricIMEXManagementDevMinor
+		if opts.HostSettings.HaveMNCCManagement {
+			capsDeviceMinors = append(capsDeviceMinors, opts.HostSettings.MNCCManagementDevMinor)
+			nvp.devInfo.HaveMNCCManagement = true
+			nvp.devInfo.MNCCManagementDevMinor = opts.HostSettings.MNCCManagementDevMinor
+		}
+	}
+	if len(capsDeviceMinors) != 0 {
+		capabilityPaths := make(map[uint32]string, len(opts.HostSettings.MIGCapabilities))
+		for _, capability := range opts.HostSettings.MIGCapabilities {
+			capabilityPaths[capability.Minor] = capability.Path
+		}
+		slices.Sort(capsDeviceMinors)
+		capsDeviceMinors = slices.Compact(capsDeviceMinors)
 		capsDevMajor, err := vfsObj.GetDynamicCharDevMajor()
 		if err != nil {
 			return nil, fmt.Errorf("allocating device major number for nvidia-caps: %w", err)
 		}
 		nvp.devInfo.CapsDevMajor = capsDevMajor
-		if err := vfsObj.RegisterDevice(vfs.CharDevice, capsDevMajor, opts.HostSettings.FabricIMEXManagementDevMinor, &openOnlyDevice{
-			nvp:     nvp,
-			relpath: fmt.Sprintf("nvidia-caps/nvidia-cap%d", opts.HostSettings.FabricIMEXManagementDevMinor),
-		}, &vfs.RegisterDeviceOptions{
-			GroupName: "nvidia-caps",
-		}); err != nil {
-			return nil, err
-		}
-		nvp.devInfo.HaveFabricIMEXManagement = true
-		nvp.devInfo.FabricIMEXManagementDevMinor = opts.HostSettings.FabricIMEXManagementDevMinor
-		if opts.HostSettings.HaveMNCCManagement {
-			if err := vfsObj.RegisterDevice(vfs.CharDevice, capsDevMajor, opts.HostSettings.MNCCManagementDevMinor, &openOnlyDevice{
-				nvp:     nvp,
-				relpath: fmt.Sprintf("nvidia-caps/nvidia-cap%d", opts.HostSettings.MNCCManagementDevMinor),
+		for _, minor := range capsDeviceMinors {
+			if err := vfsObj.RegisterDevice(vfs.CharDevice, capsDevMajor, minor, &openOnlyDevice{
+				nvp:               nvp,
+				relpath:           fmt.Sprintf("nvidia-caps/nvidia-cap%d", minor),
+				migCapability:     slices.Contains(opts.MIGCapabilityDeviceMinors, minor),
+				migCapabilityPath: capabilityPaths[minor],
 			}, &vfs.RegisterDeviceOptions{
 				GroupName: "nvidia-caps",
 			}); err != nil {
 				return nil, err
 			}
-			nvp.devInfo.HaveMNCCManagement = true
-			nvp.devInfo.MNCCManagementDevMinor = opts.HostSettings.MNCCManagementDevMinor
+		}
+	}
+	for _, capability := range opts.HostSettings.MIGCapabilities {
+		if slices.Contains(opts.MIGCapabilityDeviceMinors, capability.Minor) {
+			nvp.procDriverNvidiaMIGCapabilities[capability.Path] = procfsCapability(capability.Minor, capability.Mode)
+			if nvp.migCapabilityAssignments[opts.MIGCapabilityContainerName] == nil {
+				nvp.migCapabilityAssignments[opts.MIGCapabilityContainerName] = make(map[string]struct{})
+			}
+			nvp.migCapabilityAssignments[opts.MIGCapabilityContainerName][capability.Path] = struct{}{}
 		}
 	}
 
@@ -188,6 +222,61 @@ func Register(vfsObj *vfs.VirtualFilesystem, opts *Options) (*DeviceInfo, error)
 		}
 	}
 
+	return &nvp.devInfo, nil
+}
+
+// RegisterMIGCapabilities adds only the assigned MIG capability devices for a
+// container joining an existing sandbox. Kubernetes starts its pause sandbox
+// before GPU resources are assigned to the application container.
+func RegisterMIGCapabilities(vfsObj *vfs.VirtualFilesystem, hostSettings *nvconf.HostSettings, minors []uint32, containerName string) (*DeviceInfo, error) {
+	nvp := nvproxyFromVFS(vfsObj)
+	if nvp == nil {
+		return nil, fmt.Errorf("NVIDIA proxy is not registered")
+	}
+	if len(minors) == 0 {
+		return &nvp.devInfo, nil
+	}
+
+	assigned := make(map[uint32]nvconf.MIGCapability, len(hostSettings.MIGCapabilities))
+	for _, capability := range hostSettings.MIGCapabilities {
+		assigned[capability.Minor] = capability
+	}
+	for _, minor := range minors {
+		if _, ok := assigned[minor]; !ok {
+			return nil, fmt.Errorf("NVIDIA capability minor %d is not an assigned MIG instance capability", minor)
+		}
+	}
+
+	nvp.migMu.Lock()
+	defer nvp.migMu.Unlock()
+	if nvp.devInfo.CapsDevMajor == 0 {
+		major, err := vfsObj.GetDynamicCharDevMajor()
+		if err != nil {
+			return nil, fmt.Errorf("allocating device major number for nvidia-caps: %w", err)
+		}
+		nvp.devInfo.CapsDevMajor = major
+	}
+	if nvp.migCapabilityAssignments[containerName] == nil {
+		nvp.migCapabilityAssignments[containerName] = make(map[string]struct{})
+	}
+	for _, minor := range minors {
+		capability := assigned[minor]
+		if existing := vfsObj.GetRegisteredDevice(vfs.CharDevice, nvp.devInfo.CapsDevMajor, minor); existing != nil {
+			device, ok := existing.(*openOnlyDevice)
+			if !ok || device.nvp != nvp || !device.migCapability || device.migCapabilityPath != capability.Path {
+				return nil, fmt.Errorf("NVIDIA capability minor %d is already assigned to another device type", minor)
+			}
+		} else if err := vfsObj.RegisterDevice(vfs.CharDevice, nvp.devInfo.CapsDevMajor, minor, &openOnlyDevice{
+			nvp:               nvp,
+			relpath:           fmt.Sprintf("nvidia-caps/nvidia-cap%d", minor),
+			migCapability:     true,
+			migCapabilityPath: capability.Path,
+		}, &vfs.RegisterDeviceOptions{GroupName: "nvidia-caps"}); err != nil {
+			return nil, err
+		}
+		nvp.procDriverNvidiaMIGCapabilities[capability.Path] = procfsCapability(capability.Minor, capability.Mode)
+		nvp.migCapabilityAssignments[containerName][capability.Path] = struct{}{}
+	}
 	return &nvp.devInfo, nil
 }
 
@@ -237,13 +326,16 @@ func DeviceInfoFromVFS(vfsObj *vfs.VirtualFilesystem) *DeviceInfo {
 
 // +stateify savable
 type nvproxy struct {
-	abi                    *driverABI `state:"nosave"`
-	version                nvconf.DriverVersion
-	capsEnabled            nvconf.DriverCaps
-	useDevGofer            bool
-	procDriverNvidiaParams string
-	devInfo                DeviceInfo
-	regularDevs            [nvgpu.NV_MINOR_DEVICE_NUMBER_REGULAR_MAX + 1]*frontendDevice
+	abi                             *driverABI `state:"nosave"`
+	version                         nvconf.DriverVersion
+	capsEnabled                     nvconf.DriverCaps
+	useDevGofer                     bool
+	procDriverNvidiaParams          string
+	procDriverNvidiaMIGCapabilities map[string]string
+	migCapabilityAssignments        map[string]map[string]struct{}
+	migMu                           sync.RWMutex `state:"nosave"`
+	devInfo                         DeviceInfo
+	regularDevs                     [nvgpu.NV_MINOR_DEVICE_NUMBER_REGULAR_MAX + 1]*frontendDevice
 
 	fdsMu       fdsMutex `state:"nosave"`
 	frontendFDs map[*frontendFD]struct{}
@@ -300,6 +392,11 @@ type hasCtrlInfoListPtr[T any] interface {
 type hasPOsEventPtr[T any] interface {
 	marshalPtr[T]
 	nvgpu.HasPOsEvent
+}
+
+type hasCapDescriptorPtr[T any] interface {
+	marshalPtr[T]
+	nvgpu.HasCapDescriptor
 }
 
 // NvidiaDeviceFD is an interface that should be implemented by all

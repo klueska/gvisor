@@ -16,6 +16,8 @@ package nvproxy
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 
 	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
@@ -1062,6 +1064,96 @@ func rmControlSimple(fi *frontendIoctlState, ioctlParams *nvgpu.NVOS54_PARAMETER
 	return n, nil
 }
 
+// ctrlMIGExecPartitionsGetActiveIDs hides compute instances for which the
+// requesting container does not own the corresponding MIG capability device.
+func ctrlMIGExecPartitionsGetActiveIDs(fi *frontendIoctlState, ioctlParams *nvgpu.NVOS54_PARAMETERS) (uintptr, error) {
+	var ctrlParams nvgpu.NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS_PARAMS
+	if ctrlParams.SizeBytes() != int(ioctlParams.ParamsSize) {
+		return 0, linuxerr.EINVAL
+	}
+	if _, err := ctrlParams.CopyIn(fi.t, addrFromP64(ioctlParams.Params)); err != nil {
+		return 0, err
+	}
+
+	nvp := fi.fd.dev.nvp
+	client, unlock := nvp.getClientWithLock(fi.ctx, ioctlParams.HClient)
+	if client == nil {
+		return 0, frontendFailWithStatus(fi, ioctlParams, nvgpu.NV_ERR_INVALID_CLIENT)
+	}
+	obj := client.getObject(fi.ctx, ioctlParams.HObject)
+	if obj == nil {
+		unlock()
+		return 0, linuxerr.EINVAL
+	}
+	partition, ok := obj.impl.(*migPartitionObject)
+	if !ok || partition.class != nvgpu.AMPERE_SMC_PARTITION_REF || partition.containerName != fi.fd.containerName || partition.capDevice == nil {
+		unlock()
+		return 0, linuxerr.EINVAL
+	}
+	gpuInstancePath, ok := strings.CutSuffix(partition.capDevice.migCapabilityPath, "/access")
+	unlock()
+	if !ok {
+		return 0, linuxerr.EINVAL
+	}
+
+	n, err := rmControlInvoke(fi, ioctlParams, &ctrlParams)
+	if err != nil {
+		return n, err
+	}
+	if ioctlParams.Status == nvgpu.NV_OK {
+		if err := nvp.filterMIGExecPartitions(fi.fd.containerName, gpuInstancePath, &ctrlParams); err != nil {
+			fi.ctx.Warningf("nvproxy: refusing unassigned MIG compute instance metadata: %v", err)
+			return n, linuxerr.EINVAL
+		}
+	}
+	if _, err := ctrlParams.CopyOut(fi.t, addrFromP64(ioctlParams.Params)); err != nil {
+		return n, err
+	}
+	return n, nil
+}
+
+func (nvp *nvproxy) filterMIGExecPartitions(containerName, gpuInstancePath string, params *nvgpu.NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS_PARAMS) error {
+	if params.ExecPartCount > nvgpu.NVC637_CTRL_MAX_EXEC_PARTITIONS {
+		return fmt.Errorf("invalid MIG compute instance count %d", params.ExecPartCount)
+	}
+
+	nvp.migMu.RLock()
+	defer nvp.migMu.RUnlock()
+	assignments := nvp.migCapabilityAssignments[containerName]
+	if _, ok := assignments[gpuInstancePath+"/access"]; !ok {
+		return fmt.Errorf("GPU instance %q is not assigned to container %q", gpuInstancePath, containerName)
+	}
+
+	allowed := make(map[uint32]struct{})
+	for path := range assignments {
+		instance, ok := strings.CutPrefix(path, gpuInstancePath+"/ci")
+		if !ok {
+			continue
+		}
+		instance, ok = strings.CutSuffix(instance, "/access")
+		if !ok {
+			continue
+		}
+		id, err := strconv.ParseUint(instance, 10, 32)
+		if err != nil || strconv.FormatUint(id, 10) != instance {
+			return fmt.Errorf("invalid assigned MIG compute instance path %q", path)
+		}
+		allowed[uint32(id)] = struct{}{}
+	}
+
+	var filtered nvgpu.NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS_PARAMS
+	for i := uint32(0); i < params.ExecPartCount; i++ {
+		if _, ok := allowed[params.ExecPartIDs[i]]; !ok {
+			continue
+		}
+		filtered.ExecPartIDs[filtered.ExecPartCount] = params.ExecPartIDs[i]
+		filtered.ExecPartUUIDs[filtered.ExecPartCount] = params.ExecPartUUIDs[i]
+		filtered.ExecPartCount++
+	}
+	*params = filtered
+	return nil
+}
+
 func ctrlHasFrontendFD[Params any, PtrParams hasFrontendFDPtr[Params]](fi *frontendIoctlState, ioctlParams *nvgpu.NVOS54_PARAMETERS) (uintptr, error) {
 	var ctrlParamsValue Params
 	ctrlParams := PtrParams(&ctrlParamsValue)
@@ -1598,9 +1690,9 @@ func rmAllocChannelGroup(fi *frontendIoctlState, ioctlParams *nvgpu.NVOS64_PARAM
 		// group's (the graphics context is freed when the channel group is).
 		// Channels, context shares, and graphics objects depend on this
 		// graphics context rather than the channel group. Consequently, if MIG
-		// is enabled, these might not depend on the channel group at all.
-		// Since nvproxy currently does not support MIG, we represent these
-		// dependencies as unconditionally on the channel group instead.
+		// is enabled, these might not depend on the channel group at all. Keep
+		// the channel-group dependency as a conservative lifetime constraint
+		// for both partitioned and unpartitioned GPUs.
 	})
 }
 
@@ -1650,6 +1742,53 @@ func rmAllocContextShare(fi *frontendIoctlState, ioctlParams *nvgpu.NVOS64_PARAM
 		// is required.
 		fi.fd.dev.nvp.objAdd(fi.ctx, client, ioctlParams.HObjectNew, ioctlParams.HClass, newRmAllocObject(fi.fd, ioctlParams, rightsRequested, allocParams), ioctlParams.HObjectParent, allocParams.HVASpace)
 	})
+}
+
+// rmAllocMIGPartition subscribes to an assigned MIG GPU or compute instance.
+// Both classes carry a sandbox capability FD that the host driver resolves, so
+// it must be translated to the corresponding host capability FD.
+func rmAllocMIGPartition[Params any, PtrParams hasCapDescriptorPtr[Params]](fi *frontendIoctlState, ioctlParams *nvgpu.NVOS64_PARAMETERS, isNVOS64 bool) (uintptr, error) {
+	var allocParamsValue Params
+	allocParams := PtrParams(&allocParamsValue)
+	if _, err := allocParams.CopyIn(fi.t, addrFromP64(ioctlParams.PAllocParms)); err != nil {
+		return 0, err
+	}
+
+	origCapDescriptor := allocParams.GetCapDescriptor()
+	if origCapDescriptor > uint64(^uint32(0)>>1) {
+		return 0, linuxerr.EINVAL
+	}
+	capsFileGeneric, _ := fi.t.FDTable().Get(int32(origCapDescriptor))
+	if capsFileGeneric == nil {
+		return 0, linuxerr.EINVAL
+	}
+	defer capsFileGeneric.DecRef(fi.ctx)
+	capsFile, ok := capsFileGeneric.Impl().(*openOnlyFD)
+	if !ok || capsFile.dev.nvp != fi.fd.dev.nvp || !capsFile.dev.migCapability {
+		fi.ctx.Warningf("nvproxy: MIG allocation received an unassigned capability FD")
+		return 0, linuxerr.EINVAL
+	}
+	allocParams.SetCapDescriptor(uint64(capsFile.hostFD))
+
+	n, err := rmAllocInvoke(fi, ioctlParams, allocParams, isNVOS64, func(fi *frontendIoctlState, client *rootClient, ioctlParams *nvgpu.NVOS64_PARAMETERS, rightsRequested nvgpu.RS_ACCESS_MASK, allocParams *Params) {
+		// Never retain the host descriptor in checkpointed allocation data.
+		// Restore reopens the selected capability and translates it again.
+		PtrParams(allocParams).SetCapDescriptor(origCapDescriptor)
+		fi.fd.dev.nvp.objAdd(fi.ctx, client, ioctlParams.HObjectNew, ioctlParams.HClass, &migPartitionObject{
+			params:        captureRmAllocParams(fi.fd, ioctlParams, rightsRequested, allocParams),
+			capDevice:     capsFile.dev,
+			containerName: capsFile.containerName,
+		}, ioctlParams.HObjectParent)
+	})
+	if err != nil {
+		return n, err
+	}
+
+	allocParams.SetCapDescriptor(origCapDescriptor)
+	if _, err := allocParams.CopyOut(fi.t, addrFromP64(ioctlParams.PAllocParms)); err != nil {
+		return n, err
+	}
+	return n, nil
 }
 
 func rmAllocIMEXSession(fi *frontendIoctlState, ioctlParams *nvgpu.NVOS64_PARAMETERS, isNVOS64 bool) (uintptr, error) {

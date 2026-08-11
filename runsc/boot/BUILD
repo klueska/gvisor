@@ -201,6 +201,7 @@ go_test(
         "//pkg/log",
         "//pkg/seccomp",
         "//pkg/sentry/checkpoint",
+        "//pkg/sentry/devices/nvproxy/nvconf",
         "//pkg/sentry/fscheckpoint",
         "//pkg/sentry/kernel",
         "//pkg/sentry/kernel/auth",

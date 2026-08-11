@@ -349,6 +349,16 @@ func (fd *uvmToolsFD) afterLoad(ctx goContext.Context) {
 	}
 }
 
+// beforeSave is invoked by stateify.
+func (fd *openOnlyFD) beforeSave() {
+	// no-op
+}
+
+// afterLoad is invoked by stateify.
+func (fd *openOnlyFD) afterLoad(ctx goContext.Context) {
+	fd.hostFD = openHostDevFileForRestore(ctx, fd.dev.relpath, fd.dev.nvp.useDevGofer, fd.containerName, fd.vfsfd.StatusFlags())
+}
+
 // openHostDevFileForRestore differs from openHostDevFile in the following ways:
 //   - The context passed to restore is not bound to a specific container, so
 //     devutil.CtxDevGoferClient is not set. Instead, a container name is passed by the
@@ -387,6 +397,47 @@ type restorableObjectImpl interface {
 // Restore implements restorableObjectImpl.Restore.
 func (o *rmAllocObject) Restore(ctx goContext.Context) error {
 	return o.params.restore()
+}
+
+// Restore implements restorableObjectImpl.Restore.
+func (o *migPartitionObject) Restore(ctx goContext.Context) error {
+	if o.capDevice == nil || !o.capDevice.migCapability || o.capDevice.nvp != o.nvp {
+		return fmt.Errorf("invalid MIG capability device for allocation class %v", o.class)
+	}
+	capFD := openHostDevFileForRestore(ctx, o.capDevice.relpath, o.capDevice.nvp.useDevGofer, o.containerName, unix.O_RDONLY)
+	defer unix.Close(int(capFD))
+
+	params, err := o.restoreParams(capFD)
+	if err != nil {
+		return err
+	}
+	return params.restore()
+}
+
+func (o *migPartitionObject) restoreParams(capFD int32) (capturedRmAllocParams, error) {
+	params := o.params
+	params.allocParams = append([]byte(nil), o.params.allocParams...)
+	switch o.class {
+	case nvgpu.AMPERE_SMC_PARTITION_REF:
+		var allocParams nvgpu.NVC637_ALLOCATION_PARAMETERS
+		if len(params.allocParams) != allocParams.SizeBytes() {
+			return capturedRmAllocParams{}, fmt.Errorf("invalid MIG GPU instance allocation size %d", len(params.allocParams))
+		}
+		allocParams.UnmarshalBytes(params.allocParams)
+		allocParams.CapDescriptor = uint64(capFD)
+		allocParams.MarshalBytes(params.allocParams)
+	case nvgpu.AMPERE_SMC_EXEC_PARTITION_REF:
+		var allocParams nvgpu.NVC638_ALLOCATION_PARAMETERS
+		if len(params.allocParams) != allocParams.SizeBytes() {
+			return capturedRmAllocParams{}, fmt.Errorf("invalid MIG compute instance allocation size %d", len(params.allocParams))
+		}
+		allocParams.UnmarshalBytes(params.allocParams)
+		allocParams.CapDescriptor = uint64(capFD)
+		allocParams.MarshalBytes(params.allocParams)
+	default:
+		return capturedRmAllocParams{}, fmt.Errorf("unsupported MIG allocation class %v", o.class)
+	}
+	return params, nil
 }
 
 // Restore implements restorableObjectImpl.Restore.

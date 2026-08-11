@@ -551,11 +551,34 @@ func (s *Sandbox) StartSubcontainer(spec *specs.Spec, conf *config.Config, cid s
 	}
 	payload.Files = append(payload.Files, goferFiles...)
 
+	var nvidiaHostSettings *nvconf.HostSettings
+	if specutils.NVProxyEnabled(spec, conf) && specutils.NvidiaMIGDevicesRequested(spec, conf) {
+		driverCaps, err := specutils.NVProxyDriverCapsAllowed(conf)
+		if err != nil {
+			return fmt.Errorf("NVIDIA driver capabilities: %w", err)
+		}
+		opts := nvconf.HostSettingsOptions{
+			WantFabricIMEXManagement: driverCaps&nvconf.CapFabricIMEXManagement != 0,
+			WantMIGCapabilities:      true,
+		}
+		if specutils.NvidiaMIGDevicesRequestedViaHook(spec, conf) {
+			opts.MIGVisibleDevices, err = specutils.ParseNvidiaVisibleDevices(spec, conf)
+			if err != nil {
+				return fmt.Errorf("selected NVIDIA MIG devices: %w", err)
+			}
+		}
+		nvidiaHostSettings, err = nvconf.GetHostSettings(opts)
+		if err != nil {
+			return fmt.Errorf("NVIDIA MIG host settings: %w", err)
+		}
+	}
+
 	// Start running the container.
 	args := sentryapi.StartArgs{
 		Spec:                        spec,
 		Conf:                        conf,
 		CID:                         cid,
+		NvidiaHostSettings:          nvidiaHostSettings,
 		NumGoferFilestoreFDs:        len(goferFilestores),
 		IsDevIoFilePresent:          devIOFile != nil,
 		GoferMountConfs:             goferConfs,

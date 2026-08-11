@@ -31,10 +31,22 @@ type ProcfsInfo struct {
 // in vfsObj. If ProcfsInfoFromVFS returns nil, nvproxy.Register(vfsObj) has
 // not been called.
 func ProcfsInfoFromVFS(vfsObj *vfs.VirtualFilesystem) *ProcfsInfo {
+	return procfsInfoFromVFS(vfsObj, "", false)
+}
+
+// ProcfsInfoFromVFSForContainer returns only the MIG capability metadata
+// assigned to containerName while retaining global NVIDIA driver metadata.
+func ProcfsInfoFromVFSForContainer(vfsObj *vfs.VirtualFilesystem, containerName string) *ProcfsInfo {
+	return procfsInfoFromVFS(vfsObj, containerName, true)
+}
+
+func procfsInfoFromVFS(vfsObj *vfs.VirtualFilesystem, containerName string, scoped bool) *ProcfsInfo {
 	nvp := nvproxyFromVFS(vfsObj)
 	if nvp == nil {
 		return nil
 	}
+	nvp.migMu.RLock()
+	defer nvp.migMu.RUnlock()
 	procfsInfo := &ProcfsInfo{
 		StaticFiles: map[string]string{
 			"params": nvp.procDriverNvidiaParams,
@@ -45,6 +57,14 @@ func ProcfsInfoFromVFS(vfsObj *vfs.VirtualFilesystem) *ProcfsInfo {
 	}
 	if nvp.devInfo.HaveMNCCManagement {
 		procfsInfo.StaticFiles["capabilities/mncc-mgmt"] = procfsCapability(nvp.devInfo.MNCCManagementDevMinor, 0o400)
+	}
+	for path, contents := range nvp.procDriverNvidiaMIGCapabilities {
+		if scoped {
+			if _, assigned := nvp.migCapabilityAssignments[containerName][path]; !assigned {
+				continue
+			}
+		}
+		procfsInfo.StaticFiles[path] = contents
 	}
 	return procfsInfo
 }

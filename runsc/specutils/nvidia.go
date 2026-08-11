@@ -46,6 +46,11 @@ const (
 	AnnotationNVProxy = "dev.gvisor.internal.nvproxy"
 )
 
+var (
+	nvidiaMIGDeviceRegex        = regexp.MustCompile(`^MIG-(?:[[:xdigit:]]{8}(?:-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}|GPU-[[:xdigit:]]{8}(?:-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}/[[:digit:]]+/[[:digit:]]+)$`)
+	nvidiaCapabilityDeviceRegex = regexp.MustCompile(`^/dev/nvidia-caps/nvidia-cap([[:digit:]]+)$`)
+)
+
 // NVProxyEnabled returns true if nvproxy should be enabled.
 func NVProxyEnabled(spec *specs.Spec, conf *config.Config) bool {
 	return conf.NVProxy || AnnotationToBool(spec, AnnotationNVProxy) || GPUFunctionalityRequested(spec, conf)
@@ -85,6 +90,47 @@ func GPUFunctionalityRequestedViaHook(spec *specs.Spec, conf *config.Config) boo
 	// A value of "none" means "no GPU device, but still access to driver
 	// functionality", so it is not a value we check for here.
 	return nvd != "" && nvd != "void"
+}
+
+// NvidiaCapabilityDeviceMinor returns the device minor encoded in a NVIDIA
+// capability device path.
+func NvidiaCapabilityDeviceMinor(devicePath string) (uint32, bool) {
+	match := nvidiaCapabilityDeviceRegex.FindStringSubmatch(devicePath)
+	if match == nil {
+		return 0, false
+	}
+	minor, err := strconv.ParseUint(match[1], 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	return uint32(minor), true
+}
+
+// NvidiaMIGDevicesRequested reports whether the spec exposes NVIDIA capability
+// devices directly or requests a MIG device through the NVIDIA runtime hook.
+func NvidiaMIGDevicesRequested(spec *specs.Spec, conf *config.Config) bool {
+	if spec.Linux != nil {
+		for _, device := range spec.Linux.Devices {
+			if _, ok := NvidiaCapabilityDeviceMinor(device.Path); ok {
+				return true
+			}
+		}
+	}
+	return NvidiaMIGDevicesRequestedViaHook(spec, conf)
+}
+
+// NvidiaMIGDevicesRequestedViaHook reports whether the NVIDIA runtime hook
+// selects a MIG device through NVIDIA_VISIBLE_DEVICES.
+func NvidiaMIGDevicesRequestedViaHook(spec *specs.Spec, conf *config.Config) bool {
+	if spec.Process == nil || !GPUFunctionalityRequestedViaHook(spec, conf) {
+		return false
+	}
+	for _, device := range strings.Split(nvidiaVisibleDevsEnvVar(spec.Process.Env, findNvidiaHook(spec, conf)), ",") {
+		if strings.HasPrefix(device, "MIG-") {
+			return true
+		}
+	}
+	return false
 }
 
 type nvidiaHookKind uint8
@@ -158,9 +204,15 @@ func ParseNvidiaVisibleDevices(spec *specs.Spec, conf *config.Config) (string, e
 		// Validate gpuDev. We only support the following formats for now:
 		// * GPU indices (e.g. 0,1,2)
 		// * GPU UUIDs (e.g. GPU-fef8089b)
-		//
-		// We do not support MIG devices yet.
+		// * MIG UUIDs (e.g. MIG-<UUID>)
+		// * Legacy MIG identifiers (e.g. MIG-GPU-<UUID>/<GI>/<CI>)
 		if strings.HasPrefix(gpuDev, "GPU-") {
+			continue
+		}
+		if strings.HasPrefix(gpuDev, "MIG-") {
+			if !nvidiaMIGDeviceRegex.MatchString(gpuDev) {
+				return "", fmt.Errorf("invalid MIG device %q in NVIDIA_VISIBLE_DEVICES %q", gpuDev, nvd)
+			}
 			continue
 		}
 		_, err := strconv.ParseUint(gpuDev, 10, 32)

@@ -19,6 +19,7 @@ import (
 	"path"
 
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/devutil"
 	"gvisor.dev/gvisor/pkg/fspath"
 	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy"
 	"gvisor.dev/gvisor/pkg/sentry/fsimpl/kernfs"
@@ -27,7 +28,11 @@ import (
 )
 
 func (fs *filesystem) addNvproxyFiles(ctx context.Context, root *auth.Credentials, k *kernel.Kernel, contents map[string]kernfs.Inode) {
-	procInfo := nvproxy.ProcfsInfoFromVFS(k.VFS())
+	containerName := ""
+	if devClient := devutil.GoferClientFromContext(ctx); devClient != nil {
+		containerName = devClient.ContainerName()
+	}
+	procInfo := nvproxy.ProcfsInfoFromVFSForContainer(k.VFS(), containerName)
 	if procInfo == nil {
 		return
 	}

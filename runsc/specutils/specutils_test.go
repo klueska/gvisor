@@ -808,6 +808,208 @@ func TestNvidiaDriverCapabilities(t *testing.T) {
 	}
 }
 
+func TestParseNvidiaVisibleDevices(t *testing.T) {
+	const (
+		migUUID    = "MIG-9f5bcf42-1d79-489c-9e7a-991292dc5f33"
+		legacyMIG  = "MIG-GPU-881886fa-0285-f9eb-1104-7dacc3d653f1/2/3"
+		regularGPU = "GPU-881886fa-0285-f9eb-1104-7dacc3d653f1"
+	)
+	for _, tc := range []struct {
+		name    string
+		devices string
+		want    string
+		wantErr bool
+	}{
+		{name: "none", devices: "none"},
+		{name: "all", devices: "all", want: "all"},
+		{name: "indices", devices: "0,1", want: "0,1"},
+		{name: "gpu uuid", devices: regularGPU, want: regularGPU},
+		{name: "mig uuid", devices: migUUID, want: migUUID},
+		{name: "legacy mig", devices: legacyMIG, want: legacyMIG},
+		{name: "mixed gpu and mig", devices: regularGPU + "," + migUUID, want: regularGPU + "," + migUUID},
+		{name: "malformed mig uuid", devices: "MIG-not-a-uuid", wantErr: true},
+		{name: "missing legacy compute instance", devices: "MIG-GPU-881886fa-0285-f9eb-1104-7dacc3d653f1/2", wantErr: true},
+		{name: "legacy traversal", devices: "MIG-GPU-881886fa-0285-f9eb-1104-7dacc3d653f1/../3", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := &specs.Spec{Process: &specs.Process{Env: []string{nvidiaVisibleDevsEnv + "=" + tc.devices}}}
+			conf := &config.Config{NVProxyDocker: true}
+			got, err := ParseNvidiaVisibleDevices(spec, conf)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("ParseNvidiaVisibleDevices() error = %v, wantErr %t", err, tc.wantErr)
+			}
+			if got != tc.want {
+				t.Errorf("ParseNvidiaVisibleDevices() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNvidiaCapabilityDeviceMinor(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+		want uint32
+		ok   bool
+	}{
+		{name: "zero", path: "/dev/nvidia-caps/nvidia-cap0", want: 0, ok: true},
+		{name: "mig capability", path: "/dev/nvidia-caps/nvidia-cap42", want: 42, ok: true},
+		{name: "maximum minor", path: "/dev/nvidia-caps/nvidia-cap4294967295", want: 4294967295, ok: true},
+		{name: "overflow", path: "/dev/nvidia-caps/nvidia-cap4294967296"},
+		{name: "wrong directory", path: "/dev/nvidia-cap42"},
+		{name: "path traversal", path: "/dev/nvidia-caps/../nvidia-cap42"},
+		{name: "trailing component", path: "/dev/nvidia-caps/nvidia-cap42/other"},
+		{name: "empty suffix", path: "/dev/nvidia-caps/nvidia-cap"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := NvidiaCapabilityDeviceMinor(tc.path)
+			if got != tc.want || ok != tc.ok {
+				t.Errorf("NvidiaCapabilityDeviceMinor(%q) = (%d, %t), want (%d, %t)", tc.path, got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}
+
+func TestNvidiaMIGDevicesRequested(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		spec specs.Spec
+		conf config.Config
+		want bool
+	}{
+		{
+			name: "direct capability device",
+			spec: specs.Spec{Linux: &specs.Linux{Devices: []specs.LinuxDevice{{Path: "/dev/nvidia-caps/nvidia-cap42"}}}},
+			want: true,
+		},
+		{
+			name: "volume-mounted MIG with void visible devices",
+			spec: specs.Spec{
+				Process: &specs.Process{Env: []string{"NVIDIA_VISIBLE_DEVICES=void"}},
+				Linux: &specs.Linux{Devices: []specs.LinuxDevice{
+					{Path: "/dev/nvidiactl"},
+					{Path: "/dev/nvidia-caps/nvidia-cap30"},
+					{Path: "/dev/nvidia-caps/nvidia-cap31"},
+				}},
+				Mounts: []specs.Mount{{Destination: "/run/nvidia-container-devices/MIG-f2a5d758-7d36-5373-a192-c80098ee4e65"}},
+			},
+			want: true,
+		},
+		{
+			name: "hook mig device",
+			spec: specs.Spec{Process: &specs.Process{Env: []string{"NVIDIA_VISIBLE_DEVICES=MIG-9f5bcf42-1d79-489c-9e7a-991292dc5f33"}}},
+			conf: config.Config{NVProxyDocker: true},
+			want: true,
+		},
+		{
+			name: "regular gpu",
+			spec: specs.Spec{Process: &specs.Process{Env: []string{"NVIDIA_VISIBLE_DEVICES=0"}}},
+			conf: config.Config{NVProxyDocker: true},
+		},
+		{
+			name: "mig environment without hook",
+			spec: specs.Spec{Process: &specs.Process{Env: []string{"NVIDIA_VISIBLE_DEVICES=MIG-9f5bcf42-1d79-489c-9e7a-991292dc5f33"}}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := NvidiaMIGDevicesRequested(&tc.spec, &tc.conf); got != tc.want {
+				t.Errorf("NvidiaMIGDevicesRequested() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNvidiaMIGDevicesRequestedViaHook(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		spec specs.Spec
+		conf config.Config
+		want bool
+	}{
+		{
+			name: "legacy hook MIG UUID",
+			spec: specs.Spec{Process: &specs.Process{Env: []string{"NVIDIA_VISIBLE_DEVICES=MIG-9f5bcf42-1d79-489c-9e7a-991292dc5f33"}}},
+			conf: config.Config{NVProxyDocker: true},
+			want: true,
+		},
+		{
+			name: "volume mounts with void environment",
+			spec: specs.Spec{
+				Process: &specs.Process{Env: []string{"NVIDIA_VISIBLE_DEVICES=void"}},
+				Linux:   &specs.Linux{Devices: []specs.LinuxDevice{{Path: "/dev/nvidia-caps/nvidia-cap30"}}},
+			},
+			conf: config.Config{NVProxyDocker: true},
+		},
+		{
+			name: "whole GPU hook with fabric capability",
+			spec: specs.Spec{
+				Process: &specs.Process{Env: []string{"NVIDIA_VISIBLE_DEVICES=GPU-881886fa-0285-f9eb-1104-7dacc3d653f1"}},
+				Linux:   &specs.Linux{Devices: []specs.LinuxDevice{{Path: "/dev/nvidia-caps/nvidia-cap1"}}},
+			},
+			conf: config.Config{NVProxyDocker: true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := NvidiaMIGDevicesRequestedViaHook(&tc.spec, &tc.conf); got != tc.want {
+				t.Errorf("NvidiaMIGDevicesRequestedViaHook() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNvidiaDisableDeviceNodeModificationHook(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		hook    specs.Hook
+		wantErr bool
+	}{
+		{
+			name: "legacy NVIDIA CDI hook is redundant",
+			hook: specs.Hook{
+				Path: "/missing/nvidia-cdi-hook",
+				Args: []string{"nvidia-cdi-hook", "disable-device-node-modification"},
+			},
+		},
+		{
+			name: "current NVIDIA toolkit hook is redundant",
+			hook: specs.Hook{
+				Path: "/missing/nvidia-ctk",
+				Args: []string{"nvidia-ctk", "hook", "disable-device-node-modification"},
+			},
+		},
+		{
+			name: "other NVIDIA toolkit hooks still execute",
+			hook: specs.Hook{
+				Path: "/missing/nvidia-ctk",
+				Args: []string{"nvidia-ctk", "hook", "create-symlinks"},
+			},
+			wantErr: true,
+		},
+		{
+			name: "unrelated binary is not skipped",
+			hook: specs.Hook{
+				Path: "/missing/other-tool",
+				Args: []string{"other-tool", "hook", "disable-device-node-modification"},
+			},
+			wantErr: true,
+		},
+		{
+			name: "unrelated toolkit argument is not skipped",
+			hook: specs.Hook{
+				Path: "/missing/nvidia-ctk",
+				Args: []string{"nvidia-ctk", "hook", "create-symlinks", "disable-device-node-modification"},
+			},
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := executeHook(tc.hook, specs.State{}); (err != nil) != tc.wantErr {
+				t.Errorf("executeHook(%+v) error = %v, wantErr %t", tc.hook, err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestRootfsUpperTarPath(t *testing.T) {
 	for _, tc := range []struct {
 		name string

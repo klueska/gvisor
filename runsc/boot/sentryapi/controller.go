@@ -19,6 +19,7 @@ import (
 	gtime "time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy/nvconf"
 	"gvisor.dev/gvisor/pkg/sentry/fscheckpoint"
 	"gvisor.dev/gvisor/pkg/sentry/seccheck"
 	"gvisor.dev/gvisor/pkg/urpc"
@@ -57,6 +58,10 @@ type StartArgs struct {
 
 	// CID is the ID of the container to start.
 	CID string
+
+	// NvidiaHostSettings contains host MIG capability metadata collected for
+	// the application container after its Kubernetes pause sandbox started.
+	NvidiaHostSettings *nvconf.HostSettings
 
 	// NumGoferFilestoreFDs is the number of gofer filestore FDs donated.
 	NumGoferFilestoreFDs int

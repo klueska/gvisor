@@ -236,12 +236,24 @@ then all allowed capabilities will be used.
 
 ### Supported Device Files {#device-files}
 
-gVisor only exposes `/dev/nvidiactl`, `/dev/nvidia-uvm` and `/dev/nvidia#`.
+gVisor exposes `/dev/nvidiactl`, `/dev/nvidia-uvm`, `/dev/nvidia#`, and the
+`/dev/nvidia-caps/nvidia-cap#` devices assigned to Multi-instance GPU (MIG)
+workloads. MIG capability devices that are not assigned to the container are
+not exposed.
+
+MIG workloads can use their existing NVIDIA device-plugin resource requests,
+Container Device Interface (CDI) annotations, OCI device assignments, and CUDA
+or PyTorch images without application changes. gVisor registers capabilities
+for each application container after Kubernetes starts its GPU-free pause
+sandbox and limits NVIDIA procfs capability metadata to the MIG instances
+assigned to that container.
+
+CUDA checkpoint and restore of MIG workloads is unavailable because NVIDIA's
+[`cuda-checkpoint` does not support MIG-enabled GPUs](https://github.com/NVIDIA/cuda-checkpoint/issues/42).
+This limitation also applies to workloads running outside gVisor.
 
 Some unsupported NVIDIA device files are:
 
--   `/dev/nvidia-caps/*`: Controls `nvidia-capabilities`, which is mainly used
-    by Multi-instance GPUs (MIGs).
 -   `/dev/nvidia-drm`: Plugs into Linux's Direct Rendering Manager (DRM)
     subsystem.
 -   `/dev/nvidia-modeset`: Enables `DRIVER_MODESET` capability in `nvidia-drm`

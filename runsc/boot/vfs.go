@@ -1876,6 +1876,31 @@ func createDeviceFiles(ctx context.Context, creds *auth.Credentials, info *conta
 		for _, minor := range minors {
 			nvidiaDevs = append(nvidiaDevs, specs.LinuxDevice{Path: fmt.Sprintf("/dev/nvidia%d", minor), Type: "c", Major: nvgpu.NV_MAJOR_DEVICE_NUMBER, Minor: int64(minor)})
 		}
+		if specutils.NvidiaMIGDevicesRequested(info.spec, info.conf) {
+			seenCapabilityMinors := make(map[uint32]struct{})
+			for _, capability := range info.nvidiaHostSettings.MIGCapabilities {
+				if _, seen := seenCapabilityMinors[capability.Minor]; seen {
+					continue
+				}
+				relativePath := fmt.Sprintf("nvidia-caps/nvidia-cap%d", capability.Minor)
+				hostFD, err := devClient.OpenAt(ctx, relativePath, linux.O_RDONLY)
+				if err != nil {
+					// The NVIDIA runtime hook mounts only the capability devices
+					// belonging to the requested MIG instance.
+					continue
+				}
+				if err := os.NewFile(uintptr(hostFD), relativePath).Close(); err != nil {
+					return fmt.Errorf("closing NVIDIA capability device %q: %w", relativePath, err)
+				}
+				seenCapabilityMinors[capability.Minor] = struct{}{}
+				nvidiaDevs = append(nvidiaDevs, specs.LinuxDevice{
+					Path:  "/dev/" + relativePath,
+					Type:  "c",
+					Major: int64(info.nvproxyDevInfo.CapsDevMajor),
+					Minor: int64(capability.Minor),
+				})
+			}
+		}
 		for _, nvidiaDev := range nvidiaDevs {
 			if err := createDeviceFile(ctx, creds, info, vfsObj, root, nvidiaDev); err != nil {
 				return err
@@ -1955,16 +1980,72 @@ func nvproxyRegisterDevices(info *containerInfo, vfsObj *vfs.VirtualFilesystem, 
 	if err != nil {
 		return fmt.Errorf("NVIDIA driver capabilities: %w", err)
 	}
+	migCapabilityMinors, err := nvidiaMIGCapabilityDeviceMinors(info.spec, info.conf, info.nvidiaHostSettings)
+	if err != nil {
+		return fmt.Errorf("NVIDIA MIG capability devices: %w", err)
+	}
 	devInfo, err := nvproxy.Register(vfsObj, &nvproxy.Options{
-		DriverVersion:          nvidiaDriverVersion,
-		DriverCaps:             driverCaps,
-		AllowUnsupportedDriver: info.conf.NVProxyAllowUnsupportedDriver,
-		HostSettings:           info.nvidiaHostSettings,
-		UseDevGofer:            true,
+		DriverVersion:              nvidiaDriverVersion,
+		DriverCaps:                 driverCaps,
+		AllowUnsupportedDriver:     info.conf.NVProxyAllowUnsupportedDriver,
+		HostSettings:               info.nvidiaHostSettings,
+		MIGCapabilityDeviceMinors:  migCapabilityMinors,
+		MIGCapabilityContainerName: info.containerName,
+		UseDevGofer:                true,
 	})
 	if err != nil {
 		return fmt.Errorf("registering nvproxy driver: %w", err)
 	}
 	info.nvproxyDevInfo = devInfo
 	return nil
+}
+
+func nvidiaMIGCapabilityDeviceMinors(spec *specs.Spec, conf *config.Config, hostSettings *nvconf.HostSettings) ([]uint32, error) {
+	if !specutils.NvidiaMIGDevicesRequested(spec, conf) {
+		return nil, nil
+	}
+	hostCapabilityMinors := make(map[uint32]struct{}, len(hostSettings.MIGCapabilities))
+	for _, capability := range hostSettings.MIGCapabilities {
+		hostCapabilityMinors[capability.Minor] = struct{}{}
+	}
+	var minors []uint32
+	hasFabricCapability := false
+	if spec.Linux != nil {
+		for _, device := range spec.Linux.Devices {
+			minor, ok := specutils.NvidiaCapabilityDeviceMinor(device.Path)
+			if !ok {
+				continue
+			}
+			if device.Type != "c" && device.Type != "u" {
+				return nil, fmt.Errorf("capability device %q has invalid type %q", device.Path, device.Type)
+			}
+			if device.Minor != int64(minor) {
+				return nil, fmt.Errorf("capability device %q advertises minor %d, want %d", device.Path, device.Minor, minor)
+			}
+			if hostSettings.HaveFabricIMEXManagement && minor == hostSettings.FabricIMEXManagementDevMinor {
+				hasFabricCapability = true
+				continue
+			}
+			if _, ok := hostCapabilityMinors[minor]; !ok {
+				if len(hostCapabilityMinors) == 0 {
+					return nil, fmt.Errorf("MIG devices were requested, but the host exposes no MIG instance capabilities")
+				}
+				return nil, fmt.Errorf("capability device %q does not grant access to a host MIG instance", device.Path)
+			}
+			minors = append(minors, minor)
+		}
+	}
+	if specutils.NvidiaMIGDevicesRequestedViaHook(spec, conf) {
+		if len(hostCapabilityMinors) == 0 {
+			return nil, fmt.Errorf("MIG devices were requested, but the host exposes no MIG instance capabilities")
+		}
+		for _, capability := range hostSettings.MIGCapabilities {
+			minors = append(minors, capability.Minor)
+		}
+	}
+	if len(minors) == 0 && !hasFabricCapability {
+		return nil, fmt.Errorf("MIG devices were requested, but no assigned MIG instance capabilities were found")
+	}
+	slices.Sort(minors)
+	return slices.Compact(minors), nil
 }

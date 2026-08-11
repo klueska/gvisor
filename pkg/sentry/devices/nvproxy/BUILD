@@ -107,8 +107,10 @@ go_test(
     embed = [":nvproxy"],
     deps = [
         "//pkg/abi/nvgpu",
+        "//pkg/context",
         "//pkg/seccomp",
         "//pkg/sentry/devices/nvproxy/nvconf",
+        "//pkg/sentry/vfs",
         "@org_golang_x_sys//unix:go_default_library",
     ],
 )

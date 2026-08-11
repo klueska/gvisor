@@ -344,6 +344,24 @@ func (o *rmAllocObject) Release(ctx context.Context) func() {
 	return nil
 }
 
+// migPartitionObject tracks a GPU- or compute-instance subscription whose
+// allocation parameters contain a host capability FD. The capability device
+// must be reopened and translated again when the object is restored.
+//
+// +stateify savable
+type migPartitionObject struct {
+	object
+
+	params        capturedRmAllocParams
+	capDevice     *openOnlyDevice
+	containerName string
+}
+
+// Release implements objectImpl.Release.
+func (o *migPartitionObject) Release(ctx context.Context) func() {
+	return nil
+}
+
 // miscObject is an objectImpl tracking a driver object allocated by something
 // other than an invocation of NV_ESC_RM_ALLOC, whose class is not represented
 // by a more specific type.

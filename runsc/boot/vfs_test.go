@@ -20,6 +20,7 @@ import (
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"gvisor.dev/gvisor/pkg/sentry/checkpoint"
+	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy/nvconf"
 	"gvisor.dev/gvisor/runsc/boot/sentryapi"
 	"gvisor.dev/gvisor/runsc/config"
 )
@@ -233,5 +234,133 @@ func TestFindByResourceID(t *testing.T) {
 	}
 	if got, ok, err := findByResourceID(ambiguousMap, checkpoint.ResourceID{ContainerName: "", Path: "/multi"}, getID, "Test"); err == nil || ok {
 		t.Errorf("findByResourceID ambiguous match got (%v, %v, %v), want zero, false, error", got, ok, err)
+	}
+}
+
+func TestNvidiaMIGCapabilityDeviceMinors(t *testing.T) {
+	hostSettings := &nvconf.HostSettings{MIGCapabilities: []nvconf.MIGCapability{
+		{Path: "capabilities/gpu0/mig/gi1/access", Minor: 11, Mode: 0o400},
+		{Path: "capabilities/gpu0/mig/gi1/ci2/access", Minor: 12, Mode: 0o400},
+	}}
+	hostSettingsWithFabric := &nvconf.HostSettings{
+		MIGCapabilities:              hostSettings.MIGCapabilities,
+		HaveFabricIMEXManagement:     true,
+		FabricIMEXManagementDevMinor: 7,
+	}
+	for _, tc := range []struct {
+		name     string
+		spec     specs.Spec
+		conf     config.Config
+		settings *nvconf.HostSettings
+		want     []uint32
+		wantErr  bool
+	}{
+		{
+			name: "direct capability devices",
+			spec: specs.Spec{Linux: &specs.Linux{Devices: []specs.LinuxDevice{
+				{Path: "/dev/nvidia-caps/nvidia-cap12", Type: "c", Minor: 12},
+				{Path: "/dev/nvidia-caps/nvidia-cap11", Type: "c", Minor: 11},
+				{Path: "/dev/nvidia-caps/nvidia-cap12", Type: "c", Minor: 12},
+			}}},
+			settings: hostSettings,
+			want:     []uint32{11, 12},
+		},
+		{
+			name:     "hook capability devices",
+			spec:     specs.Spec{Process: &specs.Process{Env: []string{"NVIDIA_VISIBLE_DEVICES=MIG-9f5bcf42-1d79-489c-9e7a-991292dc5f33"}}},
+			conf:     config.Config{NVProxyDocker: true},
+			settings: hostSettings,
+			want:     []uint32{11, 12},
+		},
+		{
+			name: "volume-mounted MIG with void visible devices",
+			spec: specs.Spec{
+				Process: &specs.Process{Env: []string{"NVIDIA_VISIBLE_DEVICES=void"}},
+				Linux: &specs.Linux{Devices: []specs.LinuxDevice{
+					{Path: "/dev/nvidia-caps/nvidia-cap11", Type: "c", Minor: 11},
+					{Path: "/dev/nvidia-caps/nvidia-cap12", Type: "c", Minor: 12},
+				}},
+			},
+			settings: hostSettings,
+			want:     []uint32{11, 12},
+		},
+		{
+			name: "fabric capability without MIG",
+			spec: specs.Spec{Linux: &specs.Linux{Devices: []specs.LinuxDevice{
+				{Path: "/dev/nvidia-caps/nvidia-cap7", Type: "c", Minor: 7},
+			}}},
+			settings: &nvconf.HostSettings{
+				HaveFabricIMEXManagement:     true,
+				FabricIMEXManagementDevMinor: 7,
+			},
+		},
+		{
+			name: "fabric and MIG capabilities coexist",
+			spec: specs.Spec{Linux: &specs.Linux{Devices: []specs.LinuxDevice{
+				{Path: "/dev/nvidia-caps/nvidia-cap7", Type: "c", Minor: 7},
+				{Path: "/dev/nvidia-caps/nvidia-cap12", Type: "c", Minor: 12},
+				{Path: "/dev/nvidia-caps/nvidia-cap11", Type: "c", Minor: 11},
+			}}},
+			settings: hostSettingsWithFabric,
+			want:     []uint32{11, 12},
+		},
+		{
+			name: "whole-GPU hook and fabric capability do not expose sibling MIG devices",
+			spec: specs.Spec{
+				Process: &specs.Process{Env: []string{"NVIDIA_VISIBLE_DEVICES=0"}},
+				Linux: &specs.Linux{Devices: []specs.LinuxDevice{
+					{Path: "/dev/nvidia-caps/nvidia-cap7", Type: "c", Minor: 7},
+				}},
+			},
+			conf:     config.Config{NVProxyDocker: true},
+			settings: hostSettingsWithFabric,
+		},
+		{
+			name: "minor mismatch",
+			spec: specs.Spec{Linux: &specs.Linux{Devices: []specs.LinuxDevice{
+				{Path: "/dev/nvidia-caps/nvidia-cap11", Type: "c", Minor: 12},
+			}}},
+			settings: hostSettings,
+			wantErr:  true,
+		},
+		{
+			name: "non-character device",
+			spec: specs.Spec{Linux: &specs.Linux{Devices: []specs.LinuxDevice{
+				{Path: "/dev/nvidia-caps/nvidia-cap11", Type: "b", Minor: 11},
+			}}},
+			settings: hostSettings,
+			wantErr:  true,
+		},
+		{
+			name: "non-MIG capability device",
+			spec: specs.Spec{Linux: &specs.Linux{Devices: []specs.LinuxDevice{
+				{Path: "/dev/nvidia-caps/nvidia-cap1", Type: "c", Minor: 1},
+			}}},
+			settings: hostSettings,
+			wantErr:  true,
+		},
+		{
+			name: "missing host capability metadata",
+			spec: specs.Spec{Linux: &specs.Linux{Devices: []specs.LinuxDevice{
+				{Path: "/dev/nvidia-caps/nvidia-cap11", Type: "c", Minor: 11},
+			}}},
+			settings: &nvconf.HostSettings{},
+			wantErr:  true,
+		},
+		{
+			name:     "regular gpu",
+			spec:     specs.Spec{Linux: &specs.Linux{Devices: []specs.LinuxDevice{{Path: "/dev/nvidia0", Type: "c", Minor: 0}}}},
+			settings: hostSettings,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := nvidiaMIGCapabilityDeviceMinors(&tc.spec, &tc.conf, tc.settings)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("nvidiaMIGCapabilityDeviceMinors() error = %v, wantErr %t", err, tc.wantErr)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("nvidiaMIGCapabilityDeviceMinors() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

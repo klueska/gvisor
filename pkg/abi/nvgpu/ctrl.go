@@ -61,6 +61,7 @@ type HasCtrlInfoList interface {
 // From src/common/sdk/nvidia/inc/ctrl/ctrl0000/ctrl0000client.h:
 const (
 	NV0000_CTRL_CMD_CLIENT_GET_ADDR_SPACE_TYPE        = 0xd01
+	NV0000_CTRL_CMD_CLIENT_GET_HANDLE_INFO            = 0xd02
 	NV0000_CTRL_CMD_CLIENT_SET_INHERITED_SHARE_POLICY = 0xd04
 )
 
@@ -689,12 +690,14 @@ const (
 	NV2080_CTRL_CMD_GPU_QUERY_INFOROM_ECC_SUPPORT        = 0x20800157
 	NV2080_CTRL_CMD_GPU_GET_ENCODER_CAPACITY             = 0x2080016c
 	NV2080_CTRL_CMD_GPU_GET_ENGINES_V2                   = 0x20800170
+	NV2080_CTRL_CMD_GPU_GET_PARTITIONS                   = 0x20800175
 	NV2080_CTRL_CMD_GPU_GET_PARTITION_CAPACITY           = 0x20800181
 	NV2080_CTRL_CMD_GPU_DESCRIBE_PARTITIONS              = 0x20800185
 	NV2080_CTRL_CMD_GPU_GET_ACTIVE_PARTITION_IDS         = 0x2080018b
 	NV2080_CTRL_CMD_GPU_GET_PIDS                         = 0x2080018d
 	NV2080_CTRL_CMD_GPU_GET_PID_INFO                     = 0x2080018e
 	NV2080_CTRL_CMD_GPU_GET_COMPUTE_POLICY_CONFIG        = 0x20800195
+	NV2080_CTRL_CMD_GPU_GET_COMPUTE_PROFILES             = 0x208001a2
 	NV2080_CTRL_CMD_GET_GPU_FABRIC_PROBE_INFO            = 0x208001a3
 	NV2080_CTRL_CMD_GPU_GET_RESET_STATUS                 = 0x208001ab
 	NV2080_CTRL_CMD_GPU_GET_DRAIN_AND_RESET_STATUS       = 0x208001ae
@@ -935,6 +938,37 @@ const (
 // From src/common/sdk/nvidia/inc/ctrl/ctrlc56f.h:
 const (
 	NVC56F_CTRL_CMD_GET_KMB = 0xc56f010b
+)
+
+// From src/common/sdk/nvidia/inc/ctrl/ctrlc637.h:
+const (
+	NVC637_CTRL_CMD_EXEC_PARTITIONS_GET        = 0xc6370103
+	NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS = 0xc6370104
+	NVC637_CTRL_CMD_GET_UUID                   = 0xc63701aa
+
+	NVC637_CTRL_MAX_EXEC_PARTITIONS = 8
+	NVC637_UUID_STR_LEN             = 41
+)
+
+// NVC637_EXEC_PARTITION_UUID is an ASCII MIG compute-instance UUID.
+//
+// +marshal
+type NVC637_EXEC_PARTITION_UUID [NVC637_UUID_STR_LEN]byte
+
+// NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS_PARAMS describes active compute
+// instances within a MIG GPU instance.
+//
+// +marshal
+type NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS_PARAMS struct {
+	_             structs.HostLayout
+	ExecPartCount uint32
+	ExecPartIDs   [NVC637_CTRL_MAX_EXEC_PARTITIONS]uint32
+	ExecPartUUIDs [NVC637_CTRL_MAX_EXEC_PARTITIONS]NVC637_EXEC_PARTITION_UUID
+}
+
+// From src/common/sdk/nvidia/inc/ctrl/ctrlc638.h:
+const (
+	NVC638_CTRL_CMD_GET_UUID = 0xc6380101
 )
 
 // From src/common/sdk/nvidia/inc/ctrl/ctrl906f.h:

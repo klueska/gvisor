@@ -249,6 +249,7 @@ func Init() {
 				},
 				controlCmd: map[uint32]controlCmdHandler{
 					nvgpu.NV0000_CTRL_CMD_CLIENT_GET_ADDR_SPACE_TYPE:                       ctrlHandler(rmControlSimple, compUtil),
+					nvgpu.NV0000_CTRL_CMD_CLIENT_GET_HANDLE_INFO:                           ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NV0000_CTRL_CMD_CLIENT_SET_INHERITED_SHARE_POLICY:                ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NV0000_CTRL_CMD_EVENT_SET_NOTIFICATION:                           ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NV0000_CTRL_CMD_GPU_GET_ATTACHED_IDS:                             ctrlHandler(rmControlSimple, compUtil),
@@ -321,12 +322,14 @@ func Init() {
 					nvgpu.NV2080_CTRL_CMD_GPU_QUERY_INFOROM_ECC_SUPPORT:                    ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NV2080_CTRL_CMD_GPU_GET_ENCODER_CAPACITY:                         ctrlHandler(rmControlSimple, nvconf.CapVideo),
 					nvgpu.NV2080_CTRL_CMD_GPU_GET_ENGINES_V2:                               ctrlHandler(rmControlSimple, compUtil),
+					nvgpu.NV2080_CTRL_CMD_GPU_GET_PARTITIONS:                               ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NV2080_CTRL_CMD_GPU_GET_PARTITION_CAPACITY:                       ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NV2080_CTRL_CMD_GPU_DESCRIBE_PARTITIONS:                          ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NV2080_CTRL_CMD_GPU_GET_ACTIVE_PARTITION_IDS:                     ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NV2080_CTRL_CMD_GPU_GET_PIDS:                                     ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NV2080_CTRL_CMD_GPU_GET_PID_INFO:                                 ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NV2080_CTRL_CMD_GPU_GET_COMPUTE_POLICY_CONFIG:                    ctrlHandler(rmControlSimple, compUtil),
+					nvgpu.NV2080_CTRL_CMD_GPU_GET_COMPUTE_PROFILES:                         ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NV2080_CTRL_CMD_GET_GPU_FABRIC_PROBE_INFO:                        ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NV2080_CTRL_CMD_GPU_GET_RESET_STATUS:                             ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NV2080_CTRL_CMD_GPU_GET_DRAIN_AND_RESET_STATUS:                   ctrlHandler(rmControlSimple, compUtil),
@@ -457,6 +460,9 @@ func Init() {
 					nvgpu.NV2080_CTRL_CMD_FB_GET_OFFLINED_PAGES:                            ctrlHandler(rmControlSimple, nvconf.CapGraphics),
 					nvgpu.NV2080_CTRL_CMD_FB_FLUSH_GPU_CACHE:                               ctrlHandler(rmControlSimple, nvconf.CapProfiling),
 					nvgpu.NV9096_CTRL_CMD_SET_ZBC_COLOR_CLEAR:                              ctrlHandler(rmControlSimple, nvconf.CapGraphics),
+					nvgpu.NVC637_CTRL_CMD_EXEC_PARTITIONS_GET:                              ctrlHandler(rmControlSimple, compUtil),
+					nvgpu.NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS:                       ctrlHandler(ctrlMIGExecPartitionsGetActiveIDs, compUtil),
+					nvgpu.NVC638_CTRL_CMD_GET_UUID:                                         ctrlHandler(rmControlSimple, compUtil),
 				},
 				allocationClass: map[nvgpu.ClassID]allocationClassHandler{
 					nvgpu.NV01_ROOT:                  allocHandler(rmAllocRootClient, compUtil),
@@ -533,6 +539,9 @@ func Init() {
 					nvgpu.HOPPER_SEC2_WORK_LAUNCH_A:  allocHandler(rmAllocNoParams, compUtil),
 					nvgpu.NV04_DISPLAY_COMMON:        allocHandler(rmAllocNoParams, nvconf.CapGraphics),
 					nvgpu.NV20_SUBDEVICE_DIAG:        allocHandler(rmAllocNoParams, compUtil),
+
+					nvgpu.AMPERE_SMC_PARTITION_REF:      allocHandler(rmAllocMIGPartition[nvgpu.NVC637_ALLOCATION_PARAMETERS], compUtil),
+					nvgpu.AMPERE_SMC_EXEC_PARTITION_REF: allocHandler(rmAllocMIGPartition[nvgpu.NVC638_ALLOCATION_PARAMETERS], compUtil),
 				},
 
 				getInfo: func() *DriverABIInfo {
@@ -598,6 +607,7 @@ func Init() {
 						},
 						ControlInfos: map[uint32]IoctlInfo{
 							nvgpu.NV0000_CTRL_CMD_CLIENT_GET_ADDR_SPACE_TYPE:                       simpleIoctlInfo("NV0000_CTRL_CMD_CLIENT_GET_ADDR_SPACE_TYPE", "NV0000_CTRL_CLIENT_GET_ADDR_SPACE_TYPE_PARAMS"),
+							nvgpu.NV0000_CTRL_CMD_CLIENT_GET_HANDLE_INFO:                           simpleIoctlInfo("NV0000_CTRL_CMD_CLIENT_GET_HANDLE_INFO", "NV0000_CTRL_CLIENT_GET_HANDLE_INFO_PARAMS"),
 							nvgpu.NV0000_CTRL_CMD_CLIENT_SET_INHERITED_SHARE_POLICY:                simpleIoctlInfo("NV0000_CTRL_CMD_CLIENT_SET_INHERITED_SHARE_POLICY", "NV0000_CTRL_CLIENT_SET_INHERITED_SHARE_POLICY_PARAMS"),
 							nvgpu.NV0000_CTRL_CMD_EVENT_SET_NOTIFICATION:                           simpleIoctlInfo("NV0000_CTRL_CMD_EVENT_SET_NOTIFICATION", "NV0000_CTRL_EVENT_SET_NOTIFICATION_PARAMS"),
 							nvgpu.NV0000_CTRL_CMD_GPU_GET_ATTACHED_IDS:                             simpleIoctlInfo("NV0000_CTRL_CMD_GPU_GET_ATTACHED_IDS", "NV0000_CTRL_GPU_GET_ATTACHED_IDS_PARAMS"),
@@ -670,12 +680,14 @@ func Init() {
 							nvgpu.NV2080_CTRL_CMD_GPU_QUERY_INFOROM_ECC_SUPPORT:                    simpleIoctlInfo("NV2080_CTRL_CMD_GPU_QUERY_INFOROM_ECC_SUPPORT"), // No params.
 							nvgpu.NV2080_CTRL_CMD_GPU_GET_ENCODER_CAPACITY:                         simpleIoctlInfo("NV2080_CTRL_CMD_GPU_GET_ENCODER_CAPACITY", "NV2080_CTRL_GPU_GET_ENCODER_CAPACITY_PARAMS"),
 							nvgpu.NV2080_CTRL_CMD_GPU_GET_ENGINES_V2:                               simpleIoctlInfo("NV2080_CTRL_CMD_GPU_GET_ENGINES_V2", "NV2080_CTRL_GPU_GET_ENGINES_V2_PARAMS"),
+							nvgpu.NV2080_CTRL_CMD_GPU_GET_PARTITIONS:                               simpleIoctlInfo("NV2080_CTRL_CMD_GPU_GET_PARTITIONS", "NV2080_CTRL_GPU_GET_PARTITIONS_PARAMS"),
 							nvgpu.NV2080_CTRL_CMD_GPU_GET_PARTITION_CAPACITY:                       simpleIoctlInfo("NV2080_CTRL_CMD_GPU_GET_PARTITION_CAPACITY", "NV2080_CTRL_GPU_GET_PARTITION_CAPACITY_PARAMS"),
 							nvgpu.NV2080_CTRL_CMD_GPU_DESCRIBE_PARTITIONS:                          simpleIoctlInfo("NV2080_CTRL_CMD_GPU_DESCRIBE_PARTITIONS", "NV2080_CTRL_GPU_DESCRIBE_PARTITIONS_PARAMS"),
 							nvgpu.NV2080_CTRL_CMD_GPU_GET_ACTIVE_PARTITION_IDS:                     simpleIoctlInfo("NV2080_CTRL_CMD_GPU_GET_ACTIVE_PARTITION_IDS", "NV2080_CTRL_GPU_GET_ACTIVE_PARTITION_IDS_PARAMS"),
 							nvgpu.NV2080_CTRL_CMD_GPU_GET_PIDS:                                     simpleIoctlInfo("NV2080_CTRL_CMD_GPU_GET_PIDS", "NV2080_CTRL_GPU_GET_PIDS_PARAMS"),
 							nvgpu.NV2080_CTRL_CMD_GPU_GET_PID_INFO:                                 simpleIoctlInfo("NV2080_CTRL_CMD_GPU_GET_PID_INFO", "NV2080_CTRL_GPU_GET_PID_INFO_PARAMS"),
 							nvgpu.NV2080_CTRL_CMD_GPU_GET_COMPUTE_POLICY_CONFIG:                    simpleIoctlInfo("NV2080_CTRL_CMD_GPU_GET_COMPUTE_POLICY_CONFIG", "NV2080_CTRL_GPU_GET_COMPUTE_POLICY_CONFIG_PARAMS"),
+							nvgpu.NV2080_CTRL_CMD_GPU_GET_COMPUTE_PROFILES:                         simpleIoctlInfo("NV2080_CTRL_CMD_GPU_GET_COMPUTE_PROFILES", "NV2080_CTRL_GPU_GET_COMPUTE_PROFILES_PARAMS"),
 							nvgpu.NV2080_CTRL_CMD_GET_GPU_FABRIC_PROBE_INFO:                        simpleIoctlInfo("NV2080_CTRL_CMD_GET_GPU_FABRIC_PROBE_INFO", "NV2080_CTRL_CMD_GET_GPU_FABRIC_PROBE_INFO_PARAMS"),
 							nvgpu.NV2080_CTRL_CMD_GPU_GET_RESET_STATUS:                             simpleIoctlInfo("NV2080_CTRL_CMD_GPU_GET_RESET_STATUS", "NV2080_CTRL_GPU_GET_RESET_STATUS_PARAMS"),
 							nvgpu.NV2080_CTRL_CMD_GPU_GET_DRAIN_AND_RESET_STATUS:                   simpleIoctlInfo("NV2080_CTRL_CMD_GPU_GET_DRAIN_AND_RESET_STATUS", "NV2080_CTRL_GPU_GET_DRAIN_AND_RESET_STATUS_PARAMS"),
@@ -806,6 +818,9 @@ func Init() {
 							nvgpu.NV2080_CTRL_CMD_FB_GET_OFFLINED_PAGES:                            simpleIoctlInfo("NV2080_CTRL_CMD_FB_GET_OFFLINED_PAGES", "NV2080_CTRL_FB_GET_OFFLINED_PAGES_PARAMS"),
 							nvgpu.NV2080_CTRL_CMD_FB_FLUSH_GPU_CACHE:                               simpleIoctlInfo("NV2080_CTRL_CMD_FB_FLUSH_GPU_CACHE", "NV2080_CTRL_FB_FLUSH_GPU_CACHE_PARAMS"),
 							nvgpu.NV9096_CTRL_CMD_SET_ZBC_COLOR_CLEAR:                              simpleIoctlInfo("NV9096_CTRL_CMD_SET_ZBC_COLOR_CLEAR", "NV9096_CTRL_SET_ZBC_COLOR_CLEAR_PARAMS"),
+							nvgpu.NVC637_CTRL_CMD_EXEC_PARTITIONS_GET:                              simpleIoctlInfo("NVC637_CTRL_CMD_EXEC_PARTITIONS_GET", "NVC637_CTRL_EXEC_PARTITIONS_GET_PARAMS"),
+							nvgpu.NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS:                       ioctlInfo("NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS", nvgpu.NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS_PARAMS{}),
+							nvgpu.NVC638_CTRL_CMD_GET_UUID:                                         simpleIoctlInfo("NVC638_CTRL_CMD_GET_UUID", "NVC638_CTRL_GET_UUID_PARAMS"),
 						},
 						AllocationInfos: map[nvgpu.ClassID]IoctlInfo{
 							nvgpu.NV01_ROOT:                  ioctlInfoWithStructName("NV01_ROOT", nvgpu.Handle{}, "NvHandle"),
@@ -882,6 +897,9 @@ func Init() {
 							nvgpu.HOPPER_SEC2_WORK_LAUNCH_A:  simpleIoctlInfo("HOPPER_SEC2_WORK_LAUNCH_A"), // No params
 							nvgpu.NV04_DISPLAY_COMMON:        simpleIoctlInfo("NV04_DISPLAY_COMMON"),       // No params
 							nvgpu.NV20_SUBDEVICE_DIAG:        simpleIoctlInfo("NV20_SUBDEVICE_DIAG"),       // No params
+
+							nvgpu.AMPERE_SMC_PARTITION_REF:      ioctlInfo("AMPERE_SMC_PARTITION_REF", nvgpu.NVC637_ALLOCATION_PARAMETERS{}),
+							nvgpu.AMPERE_SMC_EXEC_PARTITION_REF: ioctlInfo("AMPERE_SMC_EXEC_PARTITION_REF", nvgpu.NVC638_ALLOCATION_PARAMETERS{}),
 						},
 						UvmConstants: map[string]uint64{},
 					}
@@ -961,6 +979,7 @@ func Init() {
 			abi.controlCmd[nvgpu.NV2080_CTRL_CMD_PERF_GET_CURRENT_PSTATE] = ctrlHandler(rmControlSimple, compUtil)
 			abi.controlCmd[nvgpu.NV0000_CTRL_CMD_SYSTEM_GET_P2P_CAPS] = ctrlHandler(ctrlClientSystemGetP2PCapsV550, compUtil)
 			abi.controlCmd[nvgpu.NV00FE_CTRL_CMD_SUBMIT_OPERATIONS] = ctrlHandler(rmControlSimple, compUtil)
+			abi.controlCmd[nvgpu.NVC637_CTRL_CMD_GET_UUID] = ctrlHandler(rmControlSimple, compUtil)
 			abi.uvmIoctl[nvgpu.UVM_SET_PREFERRED_LOCATION] = uvmHandler(uvmIoctlSimple[nvgpu.UVM_SET_PREFERRED_LOCATION_PARAMS_V550], compUtil)
 			abi.uvmIoctl[nvgpu.UVM_MIGRATE] = uvmHandler(uvmIoctlSimple[nvgpu.UVM_MIGRATE_PARAMS_V550], compUtil)
 			abi.allocationClass[nvgpu.NV_IMEX_SESSION] = allocHandler(rmAllocIMEXSession, nvconf.CapFabricIMEXManagement)
@@ -986,6 +1005,7 @@ func Init() {
 				info.ControlInfos[nvgpu.NV2080_CTRL_CMD_PERF_GET_CURRENT_PSTATE] = simpleIoctlInfo("NV2080_CTRL_CMD_PERF_GET_CURRENT_PSTATE", "NV2080_CTRL_PERF_GET_CURRENT_PSTATE_PARAMS")
 				info.ControlInfos[nvgpu.NV0000_CTRL_CMD_SYSTEM_GET_P2P_CAPS] = ioctlInfoWithStructName("NV0000_CTRL_CMD_SYSTEM_GET_P2P_CAPS", nvgpu.NV0000_CTRL_SYSTEM_GET_P2P_CAPS_PARAMS_V550{}, "NV0000_CTRL_SYSTEM_GET_P2P_CAPS_PARAMS")
 				info.ControlInfos[nvgpu.NV00FE_CTRL_CMD_SUBMIT_OPERATIONS] = simpleIoctlInfo("NV00FE_CTRL_CMD_SUBMIT_OPERATIONS", "NV00FE_CTRL_SUBMIT_OPERATIONS_PARAMS")
+				info.ControlInfos[nvgpu.NVC637_CTRL_CMD_GET_UUID] = simpleIoctlInfo("NVC637_CTRL_CMD_GET_UUID", "NVC637_CTRL_GET_UUID_PARAMS")
 				info.UvmInfos[nvgpu.UVM_SET_PREFERRED_LOCATION] = ioctlInfoWithStructName("UVM_SET_PREFERRED_LOCATION", nvgpu.UVM_SET_PREFERRED_LOCATION_PARAMS_V550{}, "UVM_SET_PREFERRED_LOCATION_PARAMS")
 				info.UvmInfos[nvgpu.UVM_MIGRATE] = ioctlInfoWithStructName("UVM_MIGRATE", nvgpu.UVM_MIGRATE_PARAMS_V550{}, "UVM_MIGRATE_PARAMS")
 				info.AllocationInfos[nvgpu.NV_IMEX_SESSION] = ioctlInfo("NV_IMEX_SESSION", nvgpu.NV00F1_ALLOCATION_PARAMETERS{})
