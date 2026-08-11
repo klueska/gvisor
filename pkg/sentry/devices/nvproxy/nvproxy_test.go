@@ -287,6 +287,35 @@ func TestMIGDriverABI(t *testing.T) {
 	}
 }
 
+func TestAmpereGraphicsDriverABI(t *testing.T) {
+	Init()
+	for version, entry := range abis {
+		t.Run(version.String(), func(t *testing.T) {
+			abi := entry.cons()
+			info := abi.getInfo()
+			for _, tc := range []struct {
+				class nvgpu.ClassID
+				name  string
+			}{
+				{nvgpu.NVA083_GRID_DISPLAYLESS, "NVA083_GRID_DISPLAYLESS"},
+				{nvgpu.AMPERE_B, "AMPERE_B"},
+			} {
+				handler := abi.allocationClass[tc.class]
+				if handler.handler == nil {
+					t.Errorf("graphics allocation class %s is unavailable", tc.name)
+					continue
+				}
+				if handler.capSet != nvconf.CapGraphics {
+					t.Errorf("graphics allocation class %s has capabilities %v, want graphics only", tc.name, handler.capSet)
+				}
+				if allocationInfo, ok := info.AllocationInfos[tc.class]; !ok || allocationInfo.Name != tc.name {
+					t.Errorf("graphics allocation class %s has ABI metadata %q, present=%t", tc.name, allocationInfo.Name, ok)
+				}
+			}
+		})
+	}
+}
+
 func TestFilterMIGExecPartitions(t *testing.T) {
 	nvp := &nvproxy{
 		migCapabilityAssignments: map[string]map[string]struct{}{
