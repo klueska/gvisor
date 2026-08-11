@@ -55,6 +55,11 @@ func TestNVIDIAFlagsSkipsPrivilegedCaps(t *testing.T) {
 			caps: CapCompute | CapProfiling,
 			want: []string{"--compute"},
 		},
+		{
+			name: "explicit_display",
+			caps: CapCompute | CapDisplay | CapGraphics | CapUtility,
+			want: []string{"--compute", "--display", "--graphics", "--utility"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tc.caps.NVIDIAFlags()
@@ -64,5 +69,17 @@ func TestNVIDIAFlagsSkipsPrivilegedCaps(t *testing.T) {
 				t.Errorf("NVIDIAFlags() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestDisplayCapabilityRequiresExplicitOptIn(t *testing.T) {
+	if SupportedDriverCaps&CapDisplay == 0 {
+		t.Fatal("display must be supported when explicitly allowed")
+	}
+	if AllContainerDriverCaps&CapDisplay != 0 {
+		t.Fatal("display must not be added to existing all-capability configurations")
+	}
+	if DefaultDriverCaps&CapDisplay != 0 {
+		t.Fatal("display must not be enabled by default")
 	}
 }

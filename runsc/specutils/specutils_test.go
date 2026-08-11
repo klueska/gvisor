@@ -762,6 +762,20 @@ func TestNvidiaDriverCapabilities(t *testing.T) {
 			wantActual:  nvconf.CapUtility | nvconf.CapGraphics,
 		},
 		{
+			name:        "explicit-display",
+			allowedCaps: testAllowedCapsFlag + ",display",
+			wantAllowed: testAllowedCaps | nvconf.CapDisplay,
+			envCaps:     (testAllowedCaps | nvconf.CapDisplay).String(),
+			wantActual:  testAllowedCaps | nvconf.CapDisplay,
+		},
+		{
+			name:        "all-with-explicit-display",
+			allowedCaps: testAllowedCapsFlag + ",display",
+			wantAllowed: testAllowedCaps | nvconf.CapDisplay,
+			envCaps:     nvconf.AllCapabilitiesName,
+			wantActual:  testAllowedCaps | nvconf.CapDisplay,
+		},
+		{
 			name:        "all",
 			allowedCaps: testAllowedCapsFlag,
 			wantAllowed: testAllowedCaps,

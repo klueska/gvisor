@@ -55,8 +55,9 @@ const (
 	ValidCapabilities = DriverCaps(1<<numValidCaps - 1)
 
 	// SupportedDriverCaps is the set of driver capabilities that are supported by
-	// nvproxy.
-	SupportedDriverCaps = AllContainerDriverCaps | CapFabricIMEXManagement | CapProfiling | CapRDMA
+	// nvproxy. Display is explicitly opt-in so existing "all" configurations do
+	// not begin requesting additional NVIDIA display libraries or devices.
+	SupportedDriverCaps = AllContainerDriverCaps | CapDisplay | CapFabricIMEXManagement | CapProfiling | CapRDMA
 
 	// AllContainerDriverCaps is the subset of SupportedDriverCaps that are
 	// enabled when enabling "all" capabilities is requested, which excludes
