@@ -630,6 +630,12 @@ type NVOS32AllocOsDesc struct {
 	Pad1           [4]byte
 }
 
+// Descriptor types accepted by NVOS32AllocOsDesc.
+const (
+	NVOS32_DESCRIPTOR_TYPE_VIRTUAL_ADDRESS = 0
+	NVOS32_DESCRIPTOR_TYPE_OS_PAGE_ARRAY   = 1
+)
+
 // Flags in NVOS32AllocSize.Flags:
 const (
 	NVOS32_ALLOC_FLAGS_VIRTUAL = 0x00080000

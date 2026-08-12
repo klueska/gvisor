@@ -37,6 +37,7 @@ import (
 	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/control/controlapi"
+	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy/nvconf"
 	"gvisor.dev/gvisor/pkg/sentry/hostmm"
 	"gvisor.dev/gvisor/pkg/sighandling"
 	"gvisor.dev/gvisor/pkg/unet"
@@ -2845,6 +2846,55 @@ func nvproxySetup(spec *specs.Spec, conf *config.Config, goferPid int) error {
 	}
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("nvidia-container-cli configure failed, err: %v\nstdout: %s\nstderr: %s", err, stdout.String(), stderr.String())
+	}
+	if driverCaps&nvconf.CapGraphics != 0 {
+		if err := nvproxyEnsureVulkanICD(spec.Root.Path, "/etc/vulkan/icd.d/nvidia_icd.json"); err != nil {
+			return fmt.Errorf("failed to install NVIDIA Vulkan ICD manifest: %w", err)
+		}
+	}
+	return nil
+}
+
+// nvproxyEnsureVulkanICD reproduces the graphics-specific manifest injection
+// normally performed by nvidia-container-runtime outside its prestart hook.
+// runsc invokes the hook's nvidia-container-cli command directly, so that
+// additional runtime mount would otherwise be missing from the application.
+func nvproxyEnsureVulkanICD(rootfs, hostManifest string) error {
+	manifest, err := os.ReadFile(hostManifest)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read host manifest %q: %w", hostManifest, err)
+	}
+
+	root, err := os.OpenRoot(rootfs)
+	if err != nil {
+		return fmt.Errorf("open container root: %w", err)
+	}
+	defer root.Close()
+
+	const containerManifest = "etc/vulkan/icd.d/nvidia_icd.json"
+	if _, err := root.Stat(containerManifest); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check container manifest: %w", err)
+	}
+	if err := root.MkdirAll("etc/vulkan/icd.d", 0755); err != nil {
+		return fmt.Errorf("create Vulkan ICD directory: %w", err)
+	}
+	f, err := root.OpenFile(containerManifest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0444)
+	if err != nil {
+		return fmt.Errorf("create container manifest: %w", err)
+	}
+	if _, err := f.Write(manifest); err != nil {
+		f.Close()
+		root.Remove(containerManifest)
+		return fmt.Errorf("write container manifest: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		root.Remove(containerManifest)
+		return fmt.Errorf("close container manifest: %w", err)
 	}
 	return nil
 }

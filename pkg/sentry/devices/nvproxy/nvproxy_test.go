@@ -18,11 +18,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/nvgpu"
 	"gvisor.dev/gvisor/pkg/context"
+	"gvisor.dev/gvisor/pkg/errors/linuxerr"
 	"gvisor.dev/gvisor/pkg/seccomp"
+	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy/nvconf"
 	"gvisor.dev/gvisor/pkg/sentry/vfs"
 )
@@ -32,6 +35,66 @@ func TestInit(t *testing.T) {
 	Init()
 	for _, abi := range abis {
 		abi.cons()
+	}
+}
+
+func TestRegisterModesetRequiresDisplayCapability(t *testing.T) {
+	Init()
+	for _, tc := range []struct {
+		name string
+		caps nvconf.DriverCaps
+		want bool
+	}{
+		{name: "without-display", caps: nvconf.CapCompute | nvconf.CapGraphics},
+		{name: "with-display", caps: nvconf.CapCompute | nvconf.CapGraphics | nvconf.CapDisplay, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			var vfsObj vfs.VirtualFilesystem
+			if err := vfsObj.Init(ctx); err != nil {
+				t.Fatalf("VirtualFilesystem.Init() failed: %v", err)
+			}
+			defer vfsObj.Release(ctx)
+			if _, err := Register(&vfsObj, &Options{
+				DriverVersion: LatestDriver(),
+				DriverCaps:    tc.caps,
+				HostSettings:  &nvconf.HostSettings{},
+			}); err != nil {
+				t.Fatalf("Register() failed: %v", err)
+			}
+			device := vfsObj.GetRegisteredDevice(vfs.CharDevice, nvgpu.NV_MAJOR_DEVICE_NUMBER, nvgpu.NV_MINOR_DEVICE_NUMBER_MODESET_DEVICE)
+			if got := device != nil; got != tc.want {
+				t.Fatalf("modeset registered: got %v, want %v", got, tc.want)
+			}
+			if tc.want {
+				if _, ok := device.(*modesetDevice); !ok {
+					t.Fatalf("unexpected modeset device type: %T", device)
+				}
+			}
+		})
+	}
+}
+
+func TestModesetRejectsHostIoctls(t *testing.T) {
+	fd := &modesetFD{}
+	if _, err := fd.Ioctl(context.Background(), nil, 0, arch.SyscallArguments{}); err != linuxerr.EPERM {
+		t.Fatalf("modeset ioctl returned %v, want EPERM", err)
+	}
+}
+
+func TestVideoHeapOSDescriptorLayout(t *testing.T) {
+	var descriptor nvgpu.NVOS32AllocOsDesc
+	if got := unsafe.Offsetof(descriptor.Descriptor); got != 24 {
+		t.Fatalf("descriptor offset: got %d, want 24", got)
+	}
+	if got := unsafe.Offsetof(descriptor.Limit); got != 32 {
+		t.Fatalf("descriptor limit offset: got %d, want 32", got)
+	}
+	if got := unsafe.Offsetof(descriptor.DescriptorType); got != 40 {
+		t.Fatalf("descriptor type offset: got %d, want 40", got)
+	}
+	if got := unsafe.Sizeof(descriptor); got != 48 {
+		t.Fatalf("descriptor size: got %d, want 48", got)
 	}
 }
 

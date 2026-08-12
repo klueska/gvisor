@@ -621,6 +621,9 @@ func rmVidHeapControlAllocSize(fi *frontendIoctlState, ioctlParams *nvgpu.NVOS32
 
 func rmVidHeapControlAllocOSDescriptor(fi *frontendIoctlState, ioctlParams *nvgpu.NVOS32_PARAMETERS) (uintptr, error) {
 	allocOSDescParams := (*nvgpu.NVOS32AllocOsDesc)(unsafe.Pointer(&ioctlParams.Data))
+	if allocOSDescParams.DescriptorType != nvgpu.NVOS32_DESCRIPTOR_TYPE_VIRTUAL_ADDRESS {
+		return 0, frontendFailWithStatus(fi, ioctlParams, nvgpu.NV_ERR_NOT_SUPPORTED)
+	}
 	// Compare src/nvidia/arch/nvalloc/unix/src/escape.c:RmCreateOsDescriptor().
 	at := hostarch.Read
 	if (allocOSDescParams.Attr2>>nvgpu.NVOS32_ATTR2_PROTECTION_USER_SHIFT)&nvgpu.NVOS32_ATTR2_PROTECTION_USER_MASK == nvgpu.NVOS32_ATTR2_PROTECTION_USER_READ_WRITE {

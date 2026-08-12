@@ -1876,6 +1876,25 @@ func createDeviceFiles(ctx context.Context, creds *auth.Credentials, info *conta
 		for _, minor := range minors {
 			nvidiaDevs = append(nvidiaDevs, specs.LinuxDevice{Path: fmt.Sprintf("/dev/nvidia%d", minor), Type: "c", Major: nvgpu.NV_MAJOR_DEVICE_NUMBER, Minor: int64(minor)})
 		}
+		driverCaps, err := specutils.NVProxyDriverCapsFromEnv(info.spec, info.conf)
+		if err != nil {
+			return fmt.Errorf("NVIDIA driver capabilities: %w", err)
+		}
+		if driverCaps&nvconf.CapDisplay != 0 {
+			names, err := devClient.DirentNames(ctx)
+			if err != nil {
+				return fmt.Errorf("listing NVIDIA display devices: %w", err)
+			}
+			if slices.Contains(names, "nvidia-modeset") {
+				nvidiaDevs = append(nvidiaDevs, specs.LinuxDevice{
+					Path:  "/dev/nvidia-modeset",
+					Type:  "c",
+					Major: nvgpu.NV_MAJOR_DEVICE_NUMBER,
+					Minor: nvgpu.NV_MINOR_DEVICE_NUMBER_MODESET_DEVICE,
+				})
+			}
+		}
+
 		if specutils.NvidiaMIGDevicesRequested(info.spec, info.conf) {
 			seenCapabilityMinors := make(map[uint32]struct{})
 			for _, capability := range info.nvidiaHostSettings.MIGCapabilities {

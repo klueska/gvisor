@@ -23,6 +23,7 @@ go_library(
         "//pkg/cleanup",
         "//pkg/log",
         "//pkg/sentry/control/controlapi",
+        "//pkg/sentry/devices/nvproxy/nvconf",
         "//pkg/sentry/hostmm",
         "//pkg/sighandling",
         "//pkg/sync",
@@ -41,6 +42,12 @@ go_library(
         "@com_github_opencontainers_runtime_spec//specs-go:go_default_library",
         "@org_golang_x_sys//unix:go_default_library",
     ],
+)
+
+go_test(
+    name = "nvidia_graphics_test",
+    srcs = ["nvidia_graphics_test.go"],
+    embed = [":container"],
 )
 
 go_test(

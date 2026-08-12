@@ -31,6 +31,7 @@ import (
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
+	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy/nvconf"
 	"gvisor.dev/gvisor/pkg/sentry/kernel"
 	"gvisor.dev/gvisor/pkg/sentry/kernel/auth"
 	"gvisor.dev/gvisor/pkg/sentry/memmap"
@@ -1984,7 +1985,7 @@ func rmVidHeapControlCommon(fi *frontendIoctlState, allowAllocOSDescriptor bool)
 	case nvgpu.NVOS32_FUNCTION_ALLOC_SIZE:
 		return rmVidHeapControlAllocSize(fi, &ioctlParams)
 	case nvgpu.NVOS32_FUNCTION_ALLOC_OS_DESCRIPTOR:
-		if allowAllocOSDescriptor {
+		if allowAllocOSDescriptor && fi.fd.dev.nvp.capsEnabled&nvconf.CapGraphics != 0 {
 			return rmVidHeapControlAllocOSDescriptor(fi, &ioctlParams)
 		}
 	}

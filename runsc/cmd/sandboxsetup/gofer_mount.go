@@ -508,7 +508,7 @@ func ShouldExposeNvidiaDevice(path string) bool {
 	if !strings.HasPrefix(path, "/dev/nvidia") {
 		return false
 	}
-	if path == "/dev/nvidiactl" || path == "/dev/nvidia-uvm" || path == "/dev/nvidia-uvm-tools" {
+	if path == "/dev/nvidiactl" || path == "/dev/nvidia-uvm" || path == "/dev/nvidia-uvm-tools" || path == "/dev/nvidia-modeset" {
 		return true
 	}
 	if _, ok := specutils.NvidiaCapabilityDeviceMinor(path); ok {

@@ -34,7 +34,7 @@ func TestShouldExposeNvidiaDevice(t *testing.T) {
 		{name: "mig capability", path: "/dev/nvidia-caps/nvidia-cap42", want: true},
 		{name: "invalid mig capability", path: "/dev/nvidia-caps/nvidia-cap42/other", want: false},
 		{name: "overflow mig capability", path: "/dev/nvidia-caps/nvidia-cap4294967296", want: false},
-		{name: "nvidia-modeset", path: "/dev/nvidia-modeset", want: false},
+		{name: "nvidia-modeset", path: "/dev/nvidia-modeset", want: true},
 		{name: "not nvidia", path: "/dev/sda", want: false},
 		{name: "nvidia prefix but not device", path: "/dev/nvidia-cap1", want: false},
 		{name: "empty", path: "", want: false},

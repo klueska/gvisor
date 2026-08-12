@@ -131,6 +131,15 @@ func Register(vfsObj *vfs.VirtualFilesystem, opts *Options) (*DeviceInfo, error)
 	}); err != nil {
 		return nil, err
 	}
+	if opts.DriverCaps&nvconf.CapDisplay != 0 {
+		if err := vfsObj.RegisterDevice(vfs.CharDevice, nvgpu.NV_MAJOR_DEVICE_NUMBER, nvgpu.NV_MINOR_DEVICE_NUMBER_MODESET_DEVICE, &modesetDevice{
+			nvp: nvp,
+		}, &vfs.RegisterDeviceOptions{
+			GroupName: "nvidia-modeset",
+		}); err != nil {
+			return nil, err
+		}
+	}
 
 	uvmDevMajor, err := vfsObj.GetDynamicCharDevMajor()
 	if err != nil {
