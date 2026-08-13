@@ -379,6 +379,35 @@ func TestAmpereGraphicsDriverABI(t *testing.T) {
 	}
 }
 
+func TestGRIDDriverABI(t *testing.T) {
+	Init()
+	for version, entry := range abis {
+		t.Run(version.String(), func(t *testing.T) {
+			abi := entry.cons()
+			info := abi.getInfo()
+
+			vgpuHandler := abi.allocationClass[nvgpu.KEPLER_DEVICE_VGPU]
+			if vgpuHandler.handler == nil || vgpuHandler.capSet&nvconf.CapCompute == 0 {
+				t.Errorf("vGPU device allocation class is unavailable to compute workloads")
+			}
+			if allocationInfo, ok := info.AllocationInfos[nvgpu.KEPLER_DEVICE_VGPU]; !ok || allocationInfo.Name != "KEPLER_DEVICE_VGPU" {
+				t.Errorf("vGPU device allocation class has ABI metadata %q, present=%t", allocationInfo.Name, ok)
+			}
+			if handler := abi.controlCmd[nvgpu.NVA080_CTRL_CMD_VGPU_GET_CONFIG]; handler.handler == nil || handler.capSet&nvconf.CapCompute == 0 {
+				t.Errorf("vGPU configuration command is unavailable to compute workloads")
+			}
+			if commandInfo, ok := info.ControlInfos[nvgpu.NVA080_CTRL_CMD_VGPU_GET_CONFIG]; !ok || commandInfo.Name != "NVA080_CTRL_CMD_VGPU_GET_CONFIG" {
+				t.Errorf("vGPU configuration command has ABI metadata %q, present=%t", commandInfo.Name, ok)
+			}
+
+			mapperHandler := abi.allocationClass[nvgpu.NV_MEMORY_MAPPER]
+			if mapperHandler.handler == nil || mapperHandler.capSet&nvconf.CapGraphics == 0 {
+				t.Errorf("memory mapper allocation class is unavailable to graphics workloads")
+			}
+		})
+	}
+}
+
 func TestFilterMIGExecPartitions(t *testing.T) {
 	nvp := &nvproxy{
 		migCapabilityAssignments: map[string]map[string]struct{}{

@@ -77,6 +77,63 @@ func TestNvproxyEnsureVulkanICDPreservesExistingManifest(t *testing.T) {
 	}
 }
 
+func TestNvproxyEnsureEGLVendorCopiesHostManifest(t *testing.T) {
+	dir := t.TempDir()
+	rootfs := filepath.Join(dir, "rootfs")
+	if err := os.Mkdir(rootfs, 0755); err != nil {
+		t.Fatal(err)
+	}
+	hostManifest := filepath.Join(dir, "10_nvidia.json")
+	want := []byte(`{"ICD":{"library_path":"libEGL_nvidia.so.0"}}`)
+	if err := os.WriteFile(hostManifest, want, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := nvproxyEnsureEGLVendor(rootfs, hostManifest); err != nil {
+		t.Fatalf("nvproxyEnsureEGLVendor() failed: %v", err)
+	}
+	manifest := filepath.Join(rootfs, "usr", "share", "glvnd", "egl_vendor.d", "10_nvidia.json")
+	got, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatalf("read installed EGL vendor manifest: %v", err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("EGL vendor manifest contents: got %q, want %q", got, want)
+	}
+	info, err := os.Stat(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0444 {
+		t.Fatalf("EGL vendor manifest permissions: got %#o, want 0444", got)
+	}
+}
+
+func TestNvproxyEnsureEGLVendorPreservesExistingManifest(t *testing.T) {
+	dir := t.TempDir()
+	rootfs := filepath.Join(dir, "rootfs")
+	manifest := filepath.Join(rootfs, "usr", "share", "glvnd", "egl_vendor.d", "10_nvidia.json")
+	if err := os.MkdirAll(filepath.Dir(manifest), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, []byte("image-manifest"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	hostManifest := filepath.Join(dir, "host.json")
+	if err := os.WriteFile(hostManifest, []byte("host-manifest"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := nvproxyEnsureEGLVendor(rootfs, hostManifest); err != nil {
+		t.Fatalf("nvproxyEnsureEGLVendor() failed: %v", err)
+	}
+	got, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "image-manifest" {
+		t.Fatalf("existing EGL vendor manifest was overwritten: %q", got)
+	}
+}
+
 func TestNvproxyEnsureVulkanICDIgnoresMissingHostManifest(t *testing.T) {
 	rootfs := t.TempDir()
 	if err := nvproxyEnsureVulkanICD(rootfs, filepath.Join(rootfs, "missing.json")); err != nil {

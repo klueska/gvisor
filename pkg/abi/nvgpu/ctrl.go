@@ -1009,6 +1009,11 @@ const (
 	NVA06F_CTRL_CMD_BIND            = 0xa06f0104
 )
 
+// From src/common/sdk/nvidia/inc/ctrl/ctrla080.h:
+const (
+	NVA080_CTRL_CMD_VGPU_GET_CONFIG = 0xa0800301
+)
+
 // From src/common/sdk/nvidia/inc/ctrl/ctrl90cc.h:
 const (
 	NV90CC_CTRL_CMD_POWER_REQUEST_FEATURES = 0x90cc0301

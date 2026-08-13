@@ -2851,6 +2851,9 @@ func nvproxySetup(spec *specs.Spec, conf *config.Config, goferPid int) error {
 		if err := nvproxyEnsureVulkanICD(spec.Root.Path, "/etc/vulkan/icd.d/nvidia_icd.json"); err != nil {
 			return fmt.Errorf("failed to install NVIDIA Vulkan ICD manifest: %w", err)
 		}
+		if err := nvproxyEnsureEGLVendor(spec.Root.Path, "/usr/share/glvnd/egl_vendor.d/10_nvidia.json"); err != nil {
+			return fmt.Errorf("failed to install NVIDIA EGL vendor manifest: %w", err)
+		}
 	}
 	return nil
 }
@@ -2860,6 +2863,16 @@ func nvproxySetup(spec *specs.Spec, conf *config.Config, goferPid int) error {
 // runsc invokes the hook's nvidia-container-cli command directly, so that
 // additional runtime mount would otherwise be missing from the application.
 func nvproxyEnsureVulkanICD(rootfs, hostManifest string) error {
+	return nvproxyEnsureGraphicsManifest(rootfs, hostManifest, "etc/vulkan/icd.d/nvidia_icd.json")
+}
+
+// nvproxyEnsureEGLVendor installs the GLVND vendor manifest required by newer
+// NVIDIA Vulkan drivers to resolve their EGL-backed instance entrypoints.
+func nvproxyEnsureEGLVendor(rootfs, hostManifest string) error {
+	return nvproxyEnsureGraphicsManifest(rootfs, hostManifest, "usr/share/glvnd/egl_vendor.d/10_nvidia.json")
+}
+
+func nvproxyEnsureGraphicsManifest(rootfs, hostManifest, containerManifest string) error {
 	manifest, err := os.ReadFile(hostManifest)
 	if os.IsNotExist(err) {
 		return nil
@@ -2874,14 +2887,13 @@ func nvproxyEnsureVulkanICD(rootfs, hostManifest string) error {
 	}
 	defer root.Close()
 
-	const containerManifest = "etc/vulkan/icd.d/nvidia_icd.json"
 	if _, err := root.Stat(containerManifest); err == nil {
 		return nil
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("check container manifest: %w", err)
 	}
-	if err := root.MkdirAll("etc/vulkan/icd.d", 0755); err != nil {
-		return fmt.Errorf("create Vulkan ICD directory: %w", err)
+	if err := root.MkdirAll(path.Dir(containerManifest), 0755); err != nil {
+		return fmt.Errorf("create graphics manifest directory: %w", err)
 	}
 	f, err := root.OpenFile(containerManifest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0444)
 	if err != nil {

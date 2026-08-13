@@ -460,6 +460,7 @@ func Init() {
 					nvgpu.NV2080_CTRL_CMD_FB_GET_OFFLINED_PAGES:                            ctrlHandler(rmControlSimple, nvconf.CapGraphics),
 					nvgpu.NV2080_CTRL_CMD_FB_FLUSH_GPU_CACHE:                               ctrlHandler(rmControlSimple, nvconf.CapProfiling),
 					nvgpu.NV9096_CTRL_CMD_SET_ZBC_COLOR_CLEAR:                              ctrlHandler(rmControlSimple, nvconf.CapGraphics),
+					nvgpu.NVA080_CTRL_CMD_VGPU_GET_CONFIG:                                  ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NVC637_CTRL_CMD_EXEC_PARTITIONS_GET:                              ctrlHandler(rmControlSimple, compUtil),
 					nvgpu.NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS:                       ctrlHandler(ctrlMIGExecPartitionsGetActiveIDs, compUtil),
 					nvgpu.NVC638_CTRL_CMD_GET_UUID:                                         ctrlHandler(rmControlSimple, compUtil),
@@ -498,6 +499,7 @@ func Init() {
 					nvgpu.GF100_SUBDEVICE_INFOROM:    allocHandler(rmAllocNoParams, nvconf.CapGraphics),
 					nvgpu.FERMI_VASPACE_A:            allocHandler(rmAllocSimple[nvgpu.NV_VASPACE_ALLOCATION_PARAMETERS], compUtil),
 					nvgpu.KEPLER_CHANNEL_GROUP_A:     allocHandler(rmAllocChannelGroup, compUtil),
+					nvgpu.KEPLER_DEVICE_VGPU:         allocHandler(rmAllocNoParams, compUtil),
 					nvgpu.NVA083_GRID_DISPLAYLESS:    allocHandler(rmAllocNoParams, nvconf.CapGraphics),
 					nvgpu.KEPLER_INLINE_TO_MEMORY_B:  allocHandler(rmAllocSimple[nvgpu.NV_GR_ALLOCATION_PARAMETERS], nvconf.CapGraphics),
 					nvgpu.VOLTA_USERMODE_A:           allocHandler(rmAllocNoParams, nvconf.CapGraphics|nvconf.CapVideo),
@@ -819,6 +821,7 @@ func Init() {
 							nvgpu.NV2080_CTRL_CMD_FB_GET_OFFLINED_PAGES:                            simpleIoctlInfo("NV2080_CTRL_CMD_FB_GET_OFFLINED_PAGES", "NV2080_CTRL_FB_GET_OFFLINED_PAGES_PARAMS"),
 							nvgpu.NV2080_CTRL_CMD_FB_FLUSH_GPU_CACHE:                               simpleIoctlInfo("NV2080_CTRL_CMD_FB_FLUSH_GPU_CACHE", "NV2080_CTRL_FB_FLUSH_GPU_CACHE_PARAMS"),
 							nvgpu.NV9096_CTRL_CMD_SET_ZBC_COLOR_CLEAR:                              simpleIoctlInfo("NV9096_CTRL_CMD_SET_ZBC_COLOR_CLEAR", "NV9096_CTRL_SET_ZBC_COLOR_CLEAR_PARAMS"),
+							nvgpu.NVA080_CTRL_CMD_VGPU_GET_CONFIG:                                  simpleIoctlInfo("NVA080_CTRL_CMD_VGPU_GET_CONFIG", "NVA080_CTRL_VGPU_GET_CONFIG_PARAMS"),
 							nvgpu.NVC637_CTRL_CMD_EXEC_PARTITIONS_GET:                              simpleIoctlInfo("NVC637_CTRL_CMD_EXEC_PARTITIONS_GET", "NVC637_CTRL_EXEC_PARTITIONS_GET_PARAMS"),
 							nvgpu.NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS:                       ioctlInfo("NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS", nvgpu.NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS_PARAMS{}),
 							nvgpu.NVC638_CTRL_CMD_GET_UUID:                                         simpleIoctlInfo("NVC638_CTRL_CMD_GET_UUID", "NVC638_CTRL_GET_UUID_PARAMS"),
@@ -857,6 +860,7 @@ func Init() {
 							nvgpu.GF100_SUBDEVICE_INFOROM:    simpleIoctlInfo("GF100_SUBDEVICE_INFOROM"), // No params
 							nvgpu.FERMI_VASPACE_A:            ioctlInfo("FERMI_VASPACE_A", nvgpu.NV_VASPACE_ALLOCATION_PARAMETERS{}),
 							nvgpu.KEPLER_CHANNEL_GROUP_A:     ioctlInfo("KEPLER_CHANNEL_GROUP_A", nvgpu.NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS{}),
+							nvgpu.KEPLER_DEVICE_VGPU:         simpleIoctlInfo("KEPLER_DEVICE_VGPU"),      // No params
 							nvgpu.NVA083_GRID_DISPLAYLESS:    simpleIoctlInfo("NVA083_GRID_DISPLAYLESS"), // No params
 							nvgpu.KEPLER_INLINE_TO_MEMORY_B:  ioctlInfo("KEPLER_INLINE_TO_MEMORY_B", nvgpu.NV_GR_ALLOCATION_PARAMETERS{}),
 							nvgpu.VOLTA_USERMODE_A:           simpleIoctlInfo("VOLTA_USERMODE_A"), // No params
@@ -987,7 +991,7 @@ func Init() {
 			abi.allocationClass[nvgpu.NV_IMEX_SESSION] = allocHandler(rmAllocIMEXSession, nvconf.CapFabricIMEXManagement)
 			abi.allocationClass[nvgpu.NV_MEMORY_FABRIC_IMPORTED_REF] = allocHandler(rmAllocSimple[nvgpu.NV00FB_ALLOCATION_PARAMETERS], nvconf.CapFabricIMEXManagement)
 			abi.allocationClass[nvgpu.NVENC_SW_SESSION] = allocHandler(rmAllocSimple[nvgpu.NVA0BC_ALLOC_PARAMETERS], nvconf.CapVideo)
-			abi.allocationClass[nvgpu.NV_MEMORY_MAPPER] = allocHandler(rmAllocSimple[nvgpu.NV_MEMORY_MAPPER_ALLOCATION_PARAMS_V550], nvconf.CapVideo)
+			abi.allocationClass[nvgpu.NV_MEMORY_MAPPER] = allocHandler(rmAllocSimple[nvgpu.NV_MEMORY_MAPPER_ALLOCATION_PARAMS_V550], nvconf.CapGraphics|nvconf.CapVideo)
 
 			prevGetInfo := abi.getInfo
 			abi.getInfo = func() *DriverABIInfo {
@@ -1056,7 +1060,7 @@ func Init() {
 		// 555.42.02 is an intermediate unqualified version.
 		v555_42_02 := addUnsupportedDriverABI(555, 42, 02, func() *driverABI {
 			abi := v550_90_07()
-			abi.allocationClass[nvgpu.NV_MEMORY_MAPPER] = allocHandler(rmAllocSimple[nvgpu.NV_MEMORY_MAPPER_ALLOCATION_PARAMS_V555], nvconf.CapVideo)
+			abi.allocationClass[nvgpu.NV_MEMORY_MAPPER] = allocHandler(rmAllocSimple[nvgpu.NV_MEMORY_MAPPER_ALLOCATION_PARAMS_V555], nvconf.CapGraphics|nvconf.CapVideo)
 			abi.controlCmd[nvgpu.NV90E7_CTRL_CMD_BBX_GET_LAST_FLUSH_TIME] = ctrlHandler(rmControlSimple, nvconf.CapGraphics)
 			abi.controlCmd[nvgpu.NV00FE_CTRL_CMD_RESIZE_QUEUE] = ctrlHandler(rmControlSimple, compUtil)
 			delete(abi.controlCmd, nvgpu.NVC36F_CTRL_GET_CLASS_ENGINEID)
