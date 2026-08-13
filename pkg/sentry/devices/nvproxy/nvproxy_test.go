@@ -404,6 +404,12 @@ func TestGRIDDriverABI(t *testing.T) {
 			if mapperHandler.handler == nil || mapperHandler.capSet&nvconf.CapGraphics == 0 {
 				t.Errorf("memory mapper allocation class is unavailable to graphics workloads")
 			}
+			if handler := abi.controlCmd[nvgpu.NV00FE_CTRL_CMD_SUBMIT_OPERATIONS]; handler.handler == nil || handler.capSet != nvconf.CapGraphics {
+				t.Errorf("memory mapper submit operations command has capabilities %v, want graphics only", handler.capSet)
+			}
+			if commandInfo, ok := info.ControlInfos[nvgpu.NV00FE_CTRL_CMD_SUBMIT_OPERATIONS]; !ok || commandInfo.Name != "NV00FE_CTRL_CMD_SUBMIT_OPERATIONS" {
+				t.Errorf("memory mapper submit operations command has ABI metadata %q, present=%t", commandInfo.Name, ok)
+			}
 		})
 	}
 }
