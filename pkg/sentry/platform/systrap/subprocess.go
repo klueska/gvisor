@@ -1073,6 +1073,27 @@ func (s *subprocess) syscall(sysno uintptr, args ...arch.SyscallArgument) (uintp
 	return ret, err
 }
 
+const (
+	nvidiaUVMInitializeIoctl             = 0x30000001
+	nvidiaUVMSetPreferredLocationIoctl   = 42
+	nvidiaUVMUnsetPreferredLocationIoctl = 43
+	nvidiaUVMPopulatePageableIoctl       = 71
+)
+
+// NVIDIAUVMIoctl executes UVM operations that require the NVIDIA driver's
+// current->mm to refer to this application subprocess, not the sentry.
+func (s *subprocess) NVIDIAUVMIoctl(fd int32, command, params uintptr) (uintptr, error) {
+	if fd < 0 || (command != nvidiaUVMInitializeIoctl && command != nvidiaUVMSetPreferredLocationIoctl && command != nvidiaUVMUnsetPreferredLocationIoctl && command != nvidiaUVMPopulatePageableIoctl) {
+		return 0, unix.EPERM
+	}
+	return s.syscall(
+		unix.SYS_IOCTL,
+		arch.SyscallArgument{Value: uintptr(fd)},
+		arch.SyscallArgument{Value: command},
+		arch.SyscallArgument{Value: params},
+	)
+}
+
 // MapFile implements platform.AddressSpace.MapFile.
 func (s *subprocess) MapFile(addr hostarch.Addr, f memmap.File, fr memmap.FileRange, at hostarch.AccessType, precommit bool) error {
 	fd, err := f.DataFD(fr)

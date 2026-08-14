@@ -82,6 +82,53 @@ func TestModesetRejectsHostIoctls(t *testing.T) {
 	}
 }
 
+func TestPageableMemoryQuerySupportsCompute(t *testing.T) {
+	Init()
+	for version, entry := range abis {
+		handler, ok := entry.cons().uvmIoctl[nvgpu.UVM_PAGEABLE_MEM_ACCESS_ON_GPU]
+		if !ok {
+			t.Errorf("driver %s does not provide the pageable memory query", version)
+			continue
+		}
+		for _, capability := range []nvconf.DriverCaps{
+			nvconf.CapCompute,
+			nvconf.CapUtility,
+			nvconf.CapVideo,
+		} {
+			if handler.capSet&capability == 0 {
+				t.Errorf("driver %s rejects pageable memory queries with %s", version, capability)
+			}
+		}
+		if handler.capSet&nvconf.CapFabricIMEXManagement != 0 {
+			t.Errorf("driver %s incorrectly grants privileged fabric management", version)
+		}
+	}
+}
+
+func TestPopulatePageableLayoutAndCapabilities(t *testing.T) {
+	var params nvgpu.UVM_POPULATE_PAGEABLE_PARAMS
+	if got := unsafe.Sizeof(params); got != 24 {
+		t.Fatalf("pageable population size: got %d, want 24", got)
+	}
+	if got := unsafe.Offsetof(params.Flags); got != 16 {
+		t.Errorf("pageable population flags offset: got %d, want 16", got)
+	}
+	if got := unsafe.Offsetof(params.RMStatus); got != 20 {
+		t.Errorf("pageable population status offset: got %d, want 20", got)
+	}
+	Init()
+	for version, entry := range abis {
+		handler, ok := entry.cons().uvmIoctl[nvgpu.UVM_POPULATE_PAGEABLE]
+		if !ok {
+			t.Errorf("driver %s does not provide pageable memory population", version)
+			continue
+		}
+		if want := nvconf.CapCompute | nvconf.CapUtility; handler.capSet != want {
+			t.Errorf("driver %s pageable population capabilities: got %s, want %s", version, handler.capSet, want)
+		}
+	}
+}
+
 func TestVideoHeapOSDescriptorLayout(t *testing.T) {
 	var descriptor nvgpu.NVOS32AllocOsDesc
 	if got := unsafe.Offsetof(descriptor.Descriptor); got != 24 {

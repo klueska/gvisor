@@ -380,6 +380,111 @@ func rmNumaInfo(fi *frontendIoctlState) (uintptr, error) {
 	return 0, linuxerr.EINVAL
 }
 
+type addressSpaceUVMIoctl interface {
+	NVIDIAUVMIoctl(fd int32, command, params uintptr) (uintptr, error)
+}
+
+func uvmInitializeForAddressSpace(ui *uvmIoctlState) (uintptr, error) {
+	if hostarch.PageSize != 64*1024 {
+		return uvmInitialize(ui)
+	}
+	addressSpace, ok := ui.t.MemoryManager().AddressSpace().(addressSpaceUVMIoctl)
+	if !ok {
+		return uvmInitialize(ui)
+	}
+	var params nvgpu.UVM_INITIALIZE_PARAMS
+	if _, err := params.CopyIn(ui.t, ui.ioctlParamsAddr); err != nil {
+		return 0, err
+	}
+	result, err := addressSpace.NVIDIAUVMIoctl(ui.hostFD, nvgpu.UVM_INITIALIZE, uintptr(ui.ioctlParamsAddr))
+	if err != nil {
+		ui.ctx.Warningf("nvproxy: failed to initialize UVM in application address space: %v", err)
+		return 0, linuxerr.EINVAL
+	}
+	if _, err := params.CopyIn(ui.t, ui.ioctlParamsAddr); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+func uvmIoctlForAddressSpace[Params any, PtrParams hasStatusPtr[Params]](ui *uvmIoctlState) (uintptr, error) {
+	if hostarch.PageSize != 64*1024 {
+		return uvmIoctlSimple[Params, PtrParams](ui)
+	}
+	addressSpace, ok := ui.t.MemoryManager().AddressSpace().(addressSpaceUVMIoctl)
+	if !ok {
+		return uvmIoctlSimple[Params, PtrParams](ui)
+	}
+	var value Params
+	params := PtrParams(&value)
+	if _, err := params.CopyIn(ui.t, ui.ioctlParamsAddr); err != nil {
+		return 0, err
+	}
+	result, err := addressSpace.NVIDIAUVMIoctl(ui.hostFD, uintptr(ui.cmd), uintptr(ui.ioctlParamsAddr))
+	if err != nil {
+		ui.ctx.Warningf("nvproxy: failed application-address-space UVM ioctl %#x: %v", ui.cmd, err)
+		return 0, linuxerr.EINVAL
+	}
+	if _, err := params.CopyIn(ui.t, ui.ioctlParamsAddr); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+func uvmPopulatePageableForAddressSpace(ui *uvmIoctlState) (uintptr, error) {
+	if hostarch.PageSize != 64*1024 {
+		return 0, linuxerr.EOPNOTSUPP
+	}
+	addressSpace, ok := ui.t.MemoryManager().AddressSpace().(addressSpaceUVMIoctl)
+	if !ok {
+		return 0, linuxerr.EOPNOTSUPP
+	}
+	var params nvgpu.UVM_POPULATE_PAGEABLE_PARAMS
+	if _, err := params.CopyIn(ui.t, ui.ioctlParamsAddr); err != nil {
+		return 0, err
+	}
+	// The NVIDIA driver reserves every nonzero bit for internal operations
+	// or test-only modes that bypass normal VMA protection checks.
+	if params.Flags != 0 {
+		return 0, uvmFailWithStatus(ui, &params, nvgpu.NV_ERR_INVALID_ARGUMENT)
+	}
+	result, err := addressSpace.NVIDIAUVMIoctl(ui.hostFD, nvgpu.UVM_POPULATE_PAGEABLE, uintptr(ui.ioctlParamsAddr))
+	if err != nil {
+		ui.ctx.Warningf("nvproxy: failed to populate application pageable memory: %v", err)
+		return 0, linuxerr.EINVAL
+	}
+	if _, err := params.CopyIn(ui.t, ui.ioctlParamsAddr); err != nil {
+		return result, err
+	}
+	if params.RMStatus == nvgpu.NV_ERR_INVALID_ADDRESS {
+		memoryRange, ok := hostarch.Addr(params.Base).ToRange(params.Length)
+		if ok && params.Length != 0 && memoryRange.IsPageAligned() {
+			memory := ui.t.MemoryManager()
+			for addr := memoryRange.Start; addr < memoryRange.End; addr += hostarch.PageSize {
+				err := memory.HandleUserFault(ui.t, addr, hostarch.ReadWrite, 0)
+				if err != nil {
+					err = memory.HandleUserFault(ui.t, addr, hostarch.Read, 0)
+				}
+				if err != nil {
+					ui.ctx.Warningf("nvproxy: failed to materialize pageable memory at %#x: %v", addr, err)
+					break
+				}
+				if addr+hostarch.PageSize == memoryRange.End {
+					result, err = addressSpace.NVIDIAUVMIoctl(ui.hostFD, nvgpu.UVM_POPULATE_PAGEABLE, uintptr(ui.ioctlParamsAddr))
+					if err != nil {
+						ui.ctx.Warningf("nvproxy: failed to retry pageable memory population: %v", err)
+						return 0, linuxerr.EINVAL
+					}
+					if _, err := params.CopyIn(ui.t, ui.ioctlParamsAddr); err != nil {
+						return result, err
+					}
+				}
+			}
+		}
+	}
+	return result, nil
+}
+
 func frontendRegisterFD(fi *frontendIoctlState) (uintptr, error) {
 	var ioctlParams nvgpu.IoctlRegisterFD
 	if fi.ioctlParamsSize != nvgpu.SizeofIoctlRegisterFD {

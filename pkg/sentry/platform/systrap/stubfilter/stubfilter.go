@@ -24,6 +24,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/abi/nvgpu"
+	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/seccomp"
 	"gvisor.dev/gvisor/pkg/seccomp/precompiledseccomp"
 )
@@ -44,6 +46,7 @@ const (
 const (
 	stubStartVar       = "stub_start"
 	stubROMapLenVar    = "stub_ro_map_len"
+	stubROMapEndVar    = "stub_ro_map_end"
 	stubSysmsgStartVar = "stub_sysmsg_start"
 )
 
@@ -52,6 +55,9 @@ func StubProcessVars(stubStart, stubROMapLen uint64) precompiledseccomp.Values {
 	vars := precompiledseccomp.Values{}
 	vars.SetUint64(stubStartVar, stubStart)
 	vars.SetUint64(stubROMapLenVar, stubROMapLen)
+	if hostarch.PageSize == 64*1024 {
+		vars.SetUint64(stubROMapEndVar, stubStart+stubROMapLen)
+	}
 	return vars
 }
 
@@ -149,6 +155,42 @@ func StubProcess(vars precompiledseccomp.Values) *seccomp.Program {
 		}),
 		Action: seccomp.Allow,
 	}}
+	if hostarch.PageSize == 64*1024 {
+		var allowed seccomp.Or
+		for _, command := range []uintptr{
+			nvgpu.UVM_INITIALIZE,
+			nvgpu.UVM_SET_PREFERRED_LOCATION,
+			nvgpu.UVM_UNSET_PREFERRED_LOCATION,
+			nvgpu.UVM_POPULATE_PAGEABLE,
+		} {
+			allowed = append(allowed, seccomp.PerArg{
+				seccomp.NonNegativeFD{},
+				seccomp.EqualTo(command),
+				seccomp.AnyValue{},
+				seccomp.AnyValue{},
+				seccomp.AnyValue{},
+				seccomp.AnyValue{},
+				seccomp.GreaterThan(stubStart),
+			})
+		}
+		rules = append(rules, seccomp.RuleSet{
+			Rules: seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
+				unix.SYS_IOCTL: seccomp.And{
+					allowed,
+					seccomp.PerArg{
+						seccomp.AnyValue{},
+						seccomp.AnyValue{},
+						seccomp.AnyValue{},
+						seccomp.AnyValue{},
+						seccomp.AnyValue{},
+						seccomp.AnyValue{},
+						seccomp.LessThan(vars.GetUint64(stubROMapEndVar)),
+					},
+				},
+			}),
+			Action: seccomp.Allow,
+		})
+	}
 	return &seccomp.Program{
 		RuleSets: slices.Concat(rules, stubProcessArchRules()),
 		Options: seccomp.ProgramOptions{
