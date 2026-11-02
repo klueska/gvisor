@@ -27,6 +27,14 @@ import (
 	"gvisor.dev/gvisor/pkg/devutil"
 )
 
+// readCardInfo queries the host's mapping from device minors to RM GPU IDs.
+func readCardInfo(ctlFD uintptr, cards *[nvgpu.NV_MAX_DEVICES]nvgpu.IoctlCardInfo) error {
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, ctlFD, frontendIoctlCmd(nvgpu.NV_ESC_CARD_INFO, uint32(unsafe.Sizeof(*cards))), uintptr(unsafe.Pointer(cards))); errno != 0 {
+		return errno
+	}
+	return nil
+}
+
 // FillDeviceRemapIDsFromMinor fills all DeviceRemapID fields in ids based on
 // DeviceRemapID.Minor and DeviceRemapID.DevGoferClient.
 func FillDeviceRemapIDsFromMinor(ctx context.Context, ctlDevClient *devutil.GoferClient, ids []DeviceRemapID) error {
@@ -52,8 +60,8 @@ func FillDeviceRemapIDsFromMinor(ctx context.Context, ctlDevClient *devutil.Gofe
 
 	// Minor => PCIVendorID, PCIDeviceID, GPUID
 	var cardInfos [nvgpu.NV_MAX_DEVICES]nvgpu.IoctlCardInfo
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, ctlFD, frontendIoctlCmd(nvgpu.NV_ESC_CARD_INFO, uint32(unsafe.Sizeof(cardInfos))), uintptr(unsafe.Pointer(&cardInfos))); errno != 0 {
-		return fmt.Errorf("NV_ESC_CARD_INFO failed: %w", errno)
+	if err := readCardInfo(ctlFD, &cardInfos); err != nil {
+		return fmt.Errorf("NV_ESC_CARD_INFO failed: %w", err)
 	}
 	cardInfoFromMinor := make(map[uint32]*nvgpu.IoctlCardInfo)
 	for i := range cardInfos {

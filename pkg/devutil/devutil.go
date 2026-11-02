@@ -72,6 +72,21 @@ func (g *GoferClient) ContainerName() string {
 	return g.contName
 }
 
+// HasCharDevice reports whether name is a character device with the given
+// major and minor in this container's device gofer. It does not follow
+// symlinks or open the device.
+func (g *GoferClient) HasCharDevice(ctx context.Context, name string, major, minor uint32) (bool, error) {
+	stats, err := g.clientFD.WalkStat(ctx, []string{name})
+	if err != nil || len(stats) == 0 {
+		return false, err
+	}
+	if len(stats) != 1 {
+		return false, linuxerr.EIO
+	}
+	st := &stats[0]
+	return st.Mode&unix.S_IFMT == unix.S_IFCHR && st.RdevMajor == major && st.RdevMinor == minor, nil
+}
+
 // DirentNames returns names of all the dirents for /dev on the gofer.
 func (g *GoferClient) DirentNames(ctx context.Context) ([]string, error) {
 	if g.hostFD >= 0 {

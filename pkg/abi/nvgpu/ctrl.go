@@ -98,6 +98,24 @@ const (
 	NV0000_CTRL_CMD_GPUACCT_GET_ACCOUNTING_STATE = 0xb02
 )
 
+// NV0000_CTRL_GPU_GET_PROBED_IDS_PARAMS is defined in ctrl0000gpu.h.
+//
+// +marshal
+type NV0000_CTRL_GPU_GET_PROBED_IDS_PARAMS struct {
+	_              structs.HostLayout
+	GPUIDs         [NV0000_CTRL_GPU_MAX_PROBED_GPUS]uint32
+	ExcludedGPUIDs [NV0000_CTRL_GPU_MAX_PROBED_GPUS]uint32
+}
+
+// NV0000_CTRL_GPU_GET_PROBED_IDS_PARAMS_V580 adds flags for each probed GPU.
+//
+// +marshal
+type NV0000_CTRL_GPU_GET_PROBED_IDS_PARAMS_V580 struct {
+	_ structs.HostLayout
+	NV0000_CTRL_GPU_GET_PROBED_IDS_PARAMS
+	GPUFlags [NV0000_CTRL_GPU_MAX_PROBED_GPUS]uint32
+}
+
 // NV0000_CTRL_GPU_GET_ID_INFO_PARAMS is the param type for NV0000_CTRL_CMD_GPU_GET_ID_INFO,
 // from src/common/sdk/nvidia/inc/ctrl/ctrl0000/ctrl0000gpu.h.
 //

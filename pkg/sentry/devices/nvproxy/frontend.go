@@ -29,6 +29,7 @@ import (
 	"gvisor.dev/gvisor/pkg/fdnotifier"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/log"
+	"gvisor.dev/gvisor/pkg/marshal"
 	"gvisor.dev/gvisor/pkg/marshal/primitive"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 	"gvisor.dev/gvisor/pkg/sentry/devices/nvproxy/nvconf"
@@ -1507,6 +1508,59 @@ func ctrlSubdevFIFODisableChannels(fi *frontendIoctlState, ioctlParams *nvgpu.NV
 		return n, err
 	}
 	return n, nil
+}
+
+func ctrlGpuGetProbedIDs(fi *frontendIoctlState, ioctlParams *nvgpu.NVOS54_PARAMETERS) (uintptr, error) {
+	// R580 extends the original output structure with one flag word per probed ID.
+	var params nvgpu.NV0000_CTRL_GPU_GET_PROBED_IDS_PARAMS_V580
+	var payload marshal.Marshallable = &params.NV0000_CTRL_GPU_GET_PROBED_IDS_PARAMS
+	var flags []uint32
+	if fi.fd.dev.nvp.version.Major() >= 580 {
+		payload = &params
+		flags = params.GPUFlags[:]
+	}
+	if payload.SizeBytes() != int(ioctlParams.ParamsSize) {
+		return 0, linuxerr.EINVAL
+	}
+	addr := addrFromP64(ioctlParams.Params)
+	if _, err := payload.CopyIn(fi.t, addr); err != nil {
+		return 0, err
+	}
+	n, err := rmControlInvoke(fi, ioctlParams, &params)
+	if err != nil || ioctlParams.Status != nvgpu.NV_OK {
+		return n, err
+	}
+	allowed, err := fi.assignedGPUIDs()
+	if err != nil {
+		return n, err
+	}
+	filterProbedIDs(params.GPUIDs[:], flags, allowed)
+	filterProbedIDs(params.ExcludedGPUIDs[:], nil, allowed)
+	_, err = payload.CopyOut(fi.t, addr)
+	return n, err
+}
+
+// filterProbedIDs preserves driver order and keeps flags paired with their IDs.
+func filterProbedIDs(ids, flags []uint32, allowed map[uint32]struct{}) {
+	kept := 0
+	for i, id := range ids {
+		if id == nvgpu.NV0000_CTRL_GPU_INVALID_ID {
+			break
+		}
+		if _, ok := allowed[id]; ok {
+			ids[kept] = id
+			if flags != nil {
+				flags[kept] = flags[i]
+			}
+			kept++
+		}
+	}
+	for i := kept; i < len(ids); i++ {
+		ids[i] = nvgpu.NV0000_CTRL_GPU_INVALID_ID
+	}
+	if flags != nil {
+		clear(flags[kept:])
+	}
 }
 
 func ctrlGpuGetIDInfo(fi *frontendIoctlState, ioctlParams *nvgpu.NVOS54_PARAMETERS) (uintptr, error) {

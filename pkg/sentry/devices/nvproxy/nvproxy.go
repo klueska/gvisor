@@ -414,6 +414,63 @@ type NvidiaDeviceFD interface {
 	IsNvidiaDeviceFD()
 }
 
+// assignedGPUIDs maps the calling container's regular device minors to the
+// opaque GPU IDs returned by RM. Query both for each discovery request so
+// that a restore onto different devices cannot leave a stale assignment.
+func (fi *frontendIoctlState) assignedGPUIDs() (map[uint32]struct{}, error) {
+	var devClient *devutil.GoferClient
+	if fi.fd.dev.nvp.useDevGofer {
+		devClient = devutil.GoferClientFromContext(fi.ctx)
+		if devClient == nil {
+			return nil, linuxerr.ENOENT
+		}
+	}
+	var cards [nvgpu.NV_MAX_DEVICES]nvgpu.IoctlCardInfo
+	if err := readCardInfo(uintptr(fi.fd.hostFD), &cards); err != nil {
+		return nil, err
+	}
+	ids := make(map[uint32]struct{})
+	for _, card := range cards {
+		if card.Valid == 0 || card.MinorNumber > nvgpu.NV_MINOR_DEVICE_NUMBER_REGULAR_MAX {
+			continue
+		}
+		name := fmt.Sprintf("nvidia%d", card.MinorNumber)
+		var assigned bool
+		var err error
+		if devClient != nil {
+			assigned, err = devClient.HasCharDevice(fi.ctx, name, nvgpu.NV_MAJOR_DEVICE_NUMBER, card.MinorNumber)
+		} else {
+			assigned, err = canOpenHostGPU(name, card.MinorNumber)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if assigned {
+			ids[card.GPUID] = struct{}{}
+		}
+	}
+	return ids, nil
+}
+
+// canOpenHostGPU checks the direct host /dev path when no gofer is used.
+func canOpenHostGPU(name string, minor uint32) (bool, error) {
+	fd, err := unix.Openat(-1, filepath.Join("/dev", name), unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		switch err {
+		case unix.ENOENT, unix.EACCES, unix.EPERM, unix.ELOOP:
+			return false, nil
+		default:
+			return false, err
+		}
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return false, err
+	}
+	return st.Mode&unix.S_IFMT == unix.S_IFCHR && unix.Major(st.Rdev) == nvgpu.NV_MAJOR_DEVICE_NUMBER && unix.Minor(st.Rdev) == minor, nil
+}
+
 func openHostDevFile(ctx context.Context, relpath string, useDevGofer bool, openFlags uint32) (int32, string, error) {
 	if useDevGofer {
 		devClient := devutil.GoferClientFromContext(ctx)
