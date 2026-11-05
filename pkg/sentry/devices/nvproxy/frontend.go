@@ -1171,6 +1171,33 @@ func rmControlSimple(fi *frontendIoctlState, ioctlParams *nvgpu.NVOS54_PARAMETER
 	return n, nil
 }
 
+// ctrlVGPUGetConfig supports configuration queries without a debug buffer.
+func ctrlVGPUGetConfig(fi *frontendIoctlState, ioctlParams *nvgpu.NVOS54_PARAMETERS) (uintptr, error) {
+	var ctrlParams nvgpu.NVA080_CTRL_VGPU_GET_CONFIG_PARAMS
+	if ctrlParams.SizeBytes() != int(ioctlParams.ParamsSize) {
+		return 0, linuxerr.EINVAL
+	}
+	if _, err := ctrlParams.CopyIn(fi.t, addrFromP64(ioctlParams.Params)); err != nil {
+		return 0, err
+	}
+	return ctrlVGPUGetConfigInvoke(fi, ioctlParams, &ctrlParams)
+}
+
+func ctrlVGPUGetConfigInvoke(fi *frontendIoctlState, ioctlParams *nvgpu.NVOS54_PARAMETERS, ctrlParams *nvgpu.NVA080_CTRL_VGPU_GET_CONFIG_PARAMS) (uintptr, error) {
+	// Never pass an untranslated application pointer to the host driver.
+	if ctrlParams.DebugBuffer != 0 || ctrlParams.DebugBufferSize != 0 {
+		return 0, linuxerr.EINVAL
+	}
+	n, err := rmControlInvoke(fi, ioctlParams, ctrlParams)
+	if err != nil {
+		return n, err
+	}
+	if _, err := ctrlParams.CopyOut(fi.t, addrFromP64(ioctlParams.Params)); err != nil {
+		return n, err
+	}
+	return n, nil
+}
+
 // ctrlMIGExecPartitionsGetActiveIDs hides compute instances for which the
 // requesting container does not own the corresponding MIG capability device.
 func ctrlMIGExecPartitionsGetActiveIDs(fi *frontendIoctlState, ioctlParams *nvgpu.NVOS54_PARAMETERS) (uintptr, error) {

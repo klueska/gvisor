@@ -451,6 +451,15 @@ func TestGRIDDriverABI(t *testing.T) {
 			if mapperHandler.handler == nil || mapperHandler.capSet&nvconf.CapGraphics == 0 {
 				t.Errorf("memory mapper allocation class is unavailable to graphics workloads")
 			}
+			if version.Major() < 550 {
+				if _, ok := abi.controlCmd[nvgpu.NV00FE_CTRL_CMD_SUBMIT_OPERATIONS]; ok {
+					t.Error("submit operations is unavailable before the R550 ABI")
+				}
+				if _, ok := info.ControlInfos[nvgpu.NV00FE_CTRL_CMD_SUBMIT_OPERATIONS]; ok {
+					t.Error("submit operations metadata is unavailable before the R550 ABI")
+				}
+				return
+			}
 			if handler := abi.controlCmd[nvgpu.NV00FE_CTRL_CMD_SUBMIT_OPERATIONS]; handler.handler == nil || handler.capSet != nvconf.CapGraphics {
 				t.Errorf("memory mapper submit operations command has capabilities %v, want graphics only", handler.capSet)
 			}
@@ -458,6 +467,19 @@ func TestGRIDDriverABI(t *testing.T) {
 				t.Errorf("memory mapper submit operations command has ABI metadata %q, present=%t", commandInfo.Name, ok)
 			}
 		})
+	}
+}
+
+func TestVGPUGetConfigRejectsDebugBuffer(t *testing.T) {
+	for _, params := range []nvgpu.NVA080_CTRL_VGPU_GET_CONFIG_PARAMS{
+		{DebugBuffer: 1},
+		{DebugBufferSize: 1},
+		{DebugBuffer: 1, DebugBufferSize: 1},
+	} {
+		// A nil frontend verifies rejection happens before any host invocation.
+		if _, err := ctrlVGPUGetConfigInvoke(nil, nil, &params); err != linuxerr.EINVAL {
+			t.Errorf("debug buffer request returned %v, want EINVAL", err)
+		}
 	}
 }
 
@@ -477,9 +499,9 @@ func TestFilterMIGExecPartitions(t *testing.T) {
 		ExecPartCount: 3,
 		ExecPartIDs:   [nvgpu.NVC637_CTRL_MAX_EXEC_PARTITIONS]uint32{2, 4, 7},
 	}
-	copy(params.ExecPartUUIDs[0][:], "assigned-instance")
-	copy(params.ExecPartUUIDs[1][:], "sibling-instance")
-	copy(params.ExecPartUUIDs[2][:], "another-sibling")
+	copy(params.ExecPartUUIDs[0].Str[:], "assigned-instance")
+	copy(params.ExecPartUUIDs[1].Str[:], "sibling-instance")
+	copy(params.ExecPartUUIDs[2].Str[:], "another-sibling")
 
 	if err := nvp.filterMIGExecPartitions("workload", "capabilities/gpu0/mig/gi3", &params); err != nil {
 		t.Fatalf("filterMIGExecPartitions() failed: %v", err)
@@ -487,7 +509,7 @@ func TestFilterMIGExecPartitions(t *testing.T) {
 	if params.ExecPartCount != 1 || params.ExecPartIDs[0] != 2 {
 		t.Errorf("visible compute instances = %d / %v, want one instance with ID 2", params.ExecPartCount, params.ExecPartIDs)
 	}
-	if got := strings.TrimRight(string(params.ExecPartUUIDs[0][:]), "\x00"); got != "assigned-instance" {
+	if got := strings.TrimRight(string(params.ExecPartUUIDs[0].Str[:]), "\x00"); got != "assigned-instance" {
 		t.Errorf("assigned compute instance UUID = %q, want assigned-instance", got)
 	}
 	for _, hidden := range params.ExecPartUUIDs[1:] {

@@ -96,7 +96,13 @@ func TestStructDefinitionParity(t *testing.T) {
 				}
 				// Check if the ioctl number has changed.
 				if driverIoctlNum, ok := defs.Constants[nvproxyIoctl.Name]; !ok {
-					t.Errorf("ioctl %q not found in driver source code", nvproxyIoctl.Name)
+					// These no-parameter GRID classes predate their public headers.
+					// Still check their numbers whenever a public definition exists.
+					privateClass := (nvproxyIoctl.Name == "KEPLER_DEVICE_VGPU" && version.Major() < 550) ||
+						(nvproxyIoctl.Name == "NVA083_GRID_DISPLAYLESS" && version.Major() < 610)
+					if !privateClass {
+						t.Errorf("ioctl %q not found in driver source code", nvproxyIoctl.Name)
+					}
 				} else if driverIoctlNum != uint64(ioctlNum) {
 					t.Errorf("ioctl %q has changed numbers between nvproxy (%#x) and driver (%#x)",
 						nvproxyIoctl.Name, ioctlNum, defs.Constants[nvproxyIoctl.Name])

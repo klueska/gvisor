@@ -958,6 +958,28 @@ const (
 	NVC56F_CTRL_CMD_GET_KMB = 0xc56f010b
 )
 
+// NVA080_CTRL_VGPU_GET_CONFIG_PARAMS describes the vGPU configuration.
+//
+// +marshal
+type NVA080_CTRL_VGPU_GET_CONFIG_PARAMS struct {
+	_                          structs.HostLayout
+	FrameRateLimiter           uint32
+	SwVSyncEnabled             uint32
+	CudaEnabled                uint32
+	PluginPteBlitEnabled       uint32
+	DisableWddm1xPreemption    uint32
+	DebugBufferSize            uint32
+	DebugBuffer                P64
+	GuestFbOffset              uint64
+	MappableCPUHostAperture    uint64
+	LinuxInterruptOptimization uint32
+	VgpuDeviceCapsBits         uint32
+	MaxPixels                  uint32
+	UvmEnabledFeatures         uint32
+	EnableKmdSysmemScratch     uint8
+	_                          [7]byte
+}
+
 // From src/common/sdk/nvidia/inc/ctrl/ctrlc637.h:
 const (
 	NVC637_CTRL_CMD_EXEC_PARTITIONS_GET        = 0xc6370103
@@ -971,7 +993,10 @@ const (
 // NVC637_EXEC_PARTITION_UUID is an ASCII MIG compute-instance UUID.
 //
 // +marshal
-type NVC637_EXEC_PARTITION_UUID [NVC637_UUID_STR_LEN]byte
+type NVC637_EXEC_PARTITION_UUID struct {
+	_   structs.HostLayout
+	Str [NVC637_UUID_STR_LEN]byte
+}
 
 // NVC637_CTRL_EXEC_PARTITIONS_GET_ACTIVE_IDS_PARAMS describes active compute
 // instances within a MIG GPU instance.
